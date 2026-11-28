@@ -1,7 +1,7 @@
 {
   "expo": {
     "name": "AI CAGE",
-    "slug": "ai-cage-mobile",
+    "slug": "ai-cage",
     "version": "0.6.0",
     "orientation": "portrait",
     "icon": "./assets/icon.png",
@@ -46,7 +46,7 @@
     ],
     "extra": {
       "eas": {
-        "projectId": "ai-cage-mobile"
+        "projectId": "99262934-7d02-4a56-81ee-9eda7228a397"
       }
     }
   }
