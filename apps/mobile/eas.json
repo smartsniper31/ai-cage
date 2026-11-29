@@ -8,19 +8,22 @@
       "distribution": "internal",
       "android": {
         "buildType": "apk"
-      }
+      },
+      "prebuildCommand": "cd ../.. && pnpm --filter @ai-cage/core build && pnpm --filter @ai-cage/presidio-lite build"
     },
     "standalone": {
       "distribution": "internal",
       "android": {
         "buildType": "apk",
         "gradleCommand": ":app:assembleRelease"
-      }
+      },
+      "prebuildCommand": "cd ../.. && pnpm --filter @ai-cage/core build && pnpm --filter @ai-cage/presidio-lite build"
     },
     "production": {
       "android": {
         "buildType": "app-bundle"
-      }
+      },
+      "prebuildCommand": "cd ../.. && pnpm --filter @ai-cage/core build && pnpm --filter @ai-cage/presidio-lite build"
     }
   }
 }

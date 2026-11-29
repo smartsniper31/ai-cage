@@ -10,8 +10,8 @@ module.exports = function (api) {
         {
           root: ['./'],
           alias: {
-            '@ai-cage/core': '../../packages/core/src/index.ts',
-            '@ai-cage/presidio-lite': '../../packages/presidio-lite/src/index.ts',
+            '@ai-cage/core': '../../packages/core/dist/index.js',
+            '@ai-cage/presidio-lite': '../../packages/presidio-lite/dist/index.js',
           },
         },
       ],
