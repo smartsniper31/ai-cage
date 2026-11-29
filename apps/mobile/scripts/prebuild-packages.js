@@ -4,14 +4,21 @@
  * Called by EAS Build via prebuildCommand
  * 
  * EAS will execute: pnpm expo node scripts/prebuild-packages.js --platform android
- * Node ignores unknown flags, so --platform android is harmless.
+ * We explicitly ignore --platform flag (EAS appends it automatically).
  */
 
 const { execSync } = require('child_process');
 const path = require('path');
 
+// Parse and ignore --platform flag that EAS appends
+const args = process.argv.slice(2);
+const platformIndex = args.indexOf('--platform');
+if (platformIndex !== -1) {
+  console.log(`ℹ️  Ignoring --platform ${args[platformIndex + 1]} (appended by EAS)\n`);
+}
+
 function run(cmd, cwd) {
-  console.log(`\n🔨 Running: ${cmd}`);
+  console.log(`🔨 Running: ${cmd}`);
   console.log(`📂 Directory: ${cwd}\n`);
   
   try {
@@ -21,7 +28,8 @@ function run(cmd, cwd) {
       shell: true
     });
   } catch (error) {
-    console.error(`❌ Command failed: ${cmd}`);
+    console.error(`\n❌ Command failed: ${cmd}`);
+    console.error(`Error: ${error.message}`);
     process.exit(1);
   }
 }
@@ -29,14 +37,15 @@ function run(cmd, cwd) {
 const rootDir = path.resolve(__dirname, '../../..');
 
 console.log('═══════════════════════════════════════════════════════');
-console.log('📦 Building AI CAGE workspace packages before Metro bundle');
-console.log('═══════════════════════════════════════════════════════');
+console.log('📦 AI CAGE Prebuild — Compile TypeScript packages');
+console.log('═══════════════════════════════════════════════════════\n');
 
-// Build @ai-cage/presidio-lite (core depends on it)
+// Build @ai-cage/presidio-lite first (core depends on it)
 run('pnpm build', path.join(rootDir, 'packages/presidio-lite'));
 
 // Build @ai-cage/core
 run('pnpm build', path.join(rootDir, 'packages/core'));
 
-console.log('\n✅ All packages built successfully');
-console.log('📦 dist/ directories ready for Metro bundler\n');
+console.log('\n═══════════════════════════════════════════════════════');
+console.log('✅ Packages built — dist/ ready for Metro bundler');
+console.log('═══════════════════════════════════════════════════════\n');
