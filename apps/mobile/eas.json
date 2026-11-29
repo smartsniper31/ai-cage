@@ -9,7 +9,7 @@
       "android": {
         "buildType": "apk"
       },
-      "prebuildCommand": "bash scripts/prebuild-packages.sh"
+      "prebuildCommand": "node scripts/prebuild-packages.js"
     },
     "standalone": {
       "distribution": "internal",
@@ -17,13 +17,13 @@
         "buildType": "apk",
         "gradleCommand": ":app:assembleRelease"
       },
-      "prebuildCommand": "bash scripts/prebuild-packages.sh"
+      "prebuildCommand": "node scripts/prebuild-packages.js"
     },
     "production": {
       "android": {
         "buildType": "app-bundle"
       },
-      "prebuildCommand": "bash scripts/prebuild-packages.sh"
+      "prebuildCommand": "node scripts/prebuild-packages.js"
     }
   }
 }
