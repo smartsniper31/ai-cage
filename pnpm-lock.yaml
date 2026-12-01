@@ -152,6 +152,9 @@ importers:
       babel-plugin-module-resolver:
         specifier: ^5.0.3
         version: 5.0.3
+      babel-preset-expo:
+        specifier: ~11.0.0
+        version: 11.0.15(@babel/core@7.29.13)(@babel/preset-env@7.29.14(@babel/core@7.29.13))
       eslint:
         specifier: ^8.57.0
         version: 8.57.1
