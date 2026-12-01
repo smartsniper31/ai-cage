@@ -5,26 +5,39 @@
 /**
  * @file metro.config.js
  *
- * WHY THIS FILE EXISTS:
- *   @ai-cage/core and @ai-cage/presidio-lite are compiled with module:"ESNext"
- *   (required by the VS Code extension and desktop app). Metro cannot process
- *   raw ESM .js files outside of node_modules without explicit configuration.
+ * WHY THIS FILE EXISTS — pnpm symlink problem with AppEntry.js
+ * ─────────────────────────────────────────────────────────────
+ * expo/AppEntry.js contains:
+ *   import App from '../../App';
  *
- *   CRITICAL CONSTRAINT — pnpm virtual store + AppEntry.js path:
- *     expo/AppEntry.js contains `import App from '../../App'`.
- *     This relative path is correct only when Metro resolves expo from
- *     apps/mobile/node_modules/expo (a symlink to the project root).
- *     If nodeModulesPaths includes the monorepo root node_modules, Metro
- *     finds expo inside the pnpm virtual store (.pnpm/expo@51.../), where
- *     ../../App resolves to a nonexistent path → build fails.
+ * This relative path resolves correctly ONLY if Metro loads AppEntry.js
+ * from apps/mobile/node_modules/expo/ (a symlink to the pnpm store).
+ * From that symlink path, ../../App points to apps/mobile/App.tsx. ✓
  *
- *   SOLUTION:
- *     - Do NOT add the monorepo root node_modules to nodeModulesPaths.
- *     - Use watchFolders to make Metro aware of packages/ source files.
- *     - Use extraNodeModules only for @ai-cage/* workspace packages,
- *       pointing them directly to their TypeScript sources.
- *     - Leave all other module resolution (expo, react-native, etc.)
- *       to Metro's default: apps/mobile/node_modules/ symlinks.
+ * Without explicit configuration, Metro follows symlinks to their real
+ * physical location in the pnpm virtual store:
+ *   .pnpm/expo@51.0.39_.../node_modules/expo/AppEntry.js
+ * From there, ../../App points inside .pnpm/ — nonexistent. ✗
+ *
+ * FIX — two settings that work together:
+ *
+ *   1. unstable_enableSymlinks: true
+ *      Tells Metro to treat symlinks as first-class paths. When Metro
+ *      encounters apps/mobile/node_modules/expo (symlink), it uses the
+ *      symlink path for relative resolution, not the realpath.
+ *
+ *   2. extraNodeModules: { expo: projectRoot/node_modules/expo, ... }
+ *      Explicitly pins expo (and other React singletons) to resolve from
+ *      apps/mobile/node_modules/. This ensures AppEntry.js is loaded via
+ *      the symlink path and ../../App resolves to apps/mobile/App.tsx.
+ *
+ *   3. @ai-cage/* -> packages/*/src
+ *      Resolves workspace packages to their TypeScript sources instead of
+ *      the ESM-compiled dist/ (same strategy as jest.config.js).
+ *
+ * References:
+ *   https://dev.to/isaacaddis/working-expo-pnpm-workspaces-configuration-4k2l
+ *   https://github.com/expo/expo/issues/27312
  */
 
 const { getDefaultConfig } = require('expo/metro-config');
@@ -35,25 +48,43 @@ const workspaceRoot = path.resolve(projectRoot, '../..');
 
 const config = getDefaultConfig(projectRoot);
 
-// ── 1. Watch workspace packages so Metro tracks changes in sources ────────────
-//   watchFolders tells Metro which directories to watch for file changes.
-//   It does NOT affect module resolution — only file watching.
+// ── 1. Watch workspace sources ────────────────────────────────────────────────
 config.watchFolders = [workspaceRoot];
 
-// ── 2. Resolve @ai-cage/* workspace packages to TypeScript sources ────────────
-//   extraNodeModules intercepts specific package names before the normal
-//   node_modules lookup. We point them to packages/*/src so Metro+Babel
-//   transpiles the TS sources directly (same strategy as jest.config.js).
-//
-//   We do NOT touch nodeModulesPaths here — that would cause Metro to
-//   resolve expo from the pnpm virtual store, breaking AppEntry.js.
-config.resolver.extraNodeModules = {
+// ── 2. Enable symlink-aware resolution ───────────────────────────────────────
+//   Metro uses symlink paths (not realpaths) for relative imports.
+//   Required so AppEntry.js ../../App resolves via the symlink, not the store.
+config.resolver.unstable_enableSymlinks = true;
+
+// ── 3. Pin singletons to apps/mobile/node_modules ────────────────────────────
+//   Forces Metro to load these packages from the local symlink, not the store.
+//   Critical for expo (AppEntry.js path) and react/react-native (single instance).
+const singletons = [
+  'expo',
+  'react',
+  'react-native',
+  'expo-modules-core',
+  'expo-constants',
+  'expo-status-bar',
+];
+config.resolver.extraNodeModules = singletons.reduce((acc, name) => {
+  acc[name] = path.resolve(projectRoot, 'node_modules', name);
+  return acc;
+}, {
+  // Workspace packages: resolve to TypeScript sources, not ESM dist/
   '@ai-cage/core':          path.resolve(workspaceRoot, 'packages/core/src'),
   '@ai-cage/presidio-lite': path.resolve(workspaceRoot, 'packages/presidio-lite/src'),
-};
+});
 
-// ── 3. Source extensions including TypeScript ─────────────────────────────────
-//   Required so Metro resolves .ts/.tsx files from packages/*/src/ correctly.
+// ── 4. Module search paths ────────────────────────────────────────────────────
+//   app node_modules first, then workspace root for transitive deps.
+//   The pnpm store (.pnpm/node_modules) is included for transitive resolution.
+config.resolver.nodeModulesPaths = [
+  path.resolve(projectRoot, 'node_modules'),
+  path.resolve(workspaceRoot, 'node_modules'),
+];
+
+// ── 5. Source extensions ──────────────────────────────────────────────────────
 config.resolver.sourceExts = [
   'ts', 'tsx', 'js', 'jsx', 'json', 'cjs', 'mjs',
 ];
