@@ -10,14 +10,21 @@
  *   (required by the VS Code extension and desktop app). Metro cannot process
  *   raw ESM .js files outside of node_modules without explicit configuration.
  *
- *   This config does two things:
- *     1. Adds packages/ to watchFolders so Metro tracks changes there.
- *     2. Resolves @ai-cage/* to their TypeScript sources, letting
- *        babel-preset-expo (Babel) transpile them — exactly as Jest does
- *        via moduleNameMapper pointing to src/index.ts.
+ *   CRITICAL CONSTRAINT — pnpm virtual store + AppEntry.js path:
+ *     expo/AppEntry.js contains `import App from '../../App'`.
+ *     This relative path is correct only when Metro resolves expo from
+ *     apps/mobile/node_modules/expo (a symlink to the project root).
+ *     If nodeModulesPaths includes the monorepo root node_modules, Metro
+ *     finds expo inside the pnpm virtual store (.pnpm/expo@51.../), where
+ *     ../../App resolves to a nonexistent path → build fails.
  *
- *   This matches the existing jest.config.js strategy and does NOT touch
- *   the packages themselves (no CJS build added, no package.json changed).
+ *   SOLUTION:
+ *     - Do NOT add the monorepo root node_modules to nodeModulesPaths.
+ *     - Use watchFolders to make Metro aware of packages/ source files.
+ *     - Use extraNodeModules only for @ai-cage/* workspace packages,
+ *       pointing them directly to their TypeScript sources.
+ *     - Leave all other module resolution (expo, react-native, etc.)
+ *       to Metro's default: apps/mobile/node_modules/ symlinks.
  */
 
 const { getDefaultConfig } = require('expo/metro-config');
@@ -28,29 +35,25 @@ const workspaceRoot = path.resolve(projectRoot, '../..');
 
 const config = getDefaultConfig(projectRoot);
 
-// ── 1. Watch the monorepo packages folder ────────────────────────────────────
+// ── 1. Watch workspace packages so Metro tracks changes in sources ────────────
+//   watchFolders tells Metro which directories to watch for file changes.
+//   It does NOT affect module resolution — only file watching.
 config.watchFolders = [workspaceRoot];
 
-// ── 2. Tell Metro where to look for modules ──────────────────────────────────
-config.resolver.nodeModulesPaths = [
-  path.resolve(projectRoot, 'node_modules'),
-  path.resolve(workspaceRoot, 'node_modules'),
-];
-
-// ── 3. Resolve @ai-cage/* to TypeScript sources (not ESM dist/) ──────────────
+// ── 2. Resolve @ai-cage/* workspace packages to TypeScript sources ────────────
+//   extraNodeModules intercepts specific package names before the normal
+//   node_modules lookup. We point them to packages/*/src so Metro+Babel
+//   transpiles the TS sources directly (same strategy as jest.config.js).
 //
-// Metro resolves these before node_modules lookup. Babel then transpiles
-// the .ts files via babel-preset-expo — same path as jest.config.js uses.
+//   We do NOT touch nodeModulesPaths here — that would cause Metro to
+//   resolve expo from the pnpm virtual store, breaking AppEntry.js.
 config.resolver.extraNodeModules = {
   '@ai-cage/core':          path.resolve(workspaceRoot, 'packages/core/src'),
   '@ai-cage/presidio-lite': path.resolve(workspaceRoot, 'packages/presidio-lite/src'),
 };
 
-// ── 4. Enable TypeScript source file resolution ───────────────────────────────
-//
-// Metro needs to resolve .ts and .tsx from the packages/*/src/ directories.
-// The default sourceExts already includes ts/tsx for the project root;
-// we keep them and ensure they apply to watched folders too.
+// ── 3. Source extensions including TypeScript ─────────────────────────────────
+//   Required so Metro resolves .ts/.tsx files from packages/*/src/ correctly.
 config.resolver.sourceExts = [
   'ts', 'tsx', 'js', 'jsx', 'json', 'cjs', 'mjs',
 ];
