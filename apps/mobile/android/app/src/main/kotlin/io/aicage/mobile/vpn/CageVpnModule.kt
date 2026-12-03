@@ -55,6 +55,7 @@ class CageVpnModule(private val reactContext: ReactApplicationContext) :
 
     private var vpnPermissionPromise: Promise? = null
     private var consentGiven: Boolean = false
+    private var vpnPermissionTimer: java.util.Timer? = null
     private val certManager = LocalCertManager()
     private val cageNativeModule = CageNativeModule(reactContext).also {
         sharedCageNativeModule = it
@@ -92,19 +93,41 @@ class CageVpnModule(private val reactContext: ReactApplicationContext) :
     @ReactMethod
     fun prepareVpn(promise: Promise) {
         val activity = currentActivity ?: run {
-            promise.reject("NO_ACTIVITY", "No active Android Activity")
+            promise.reject("NO_ACTIVITY", "No active Android Activity — try reopening the app")
             return
         }
 
         val intent = VpnService.prepare(activity)
         if (intent == null) {
-            // Permission already granted
+            // Permission already granted — no dialog needed
             consentGiven = true
             promise.resolve(true)
-        } else {
-            // Show system VPN dialog — result handled in onActivityResult
-            vpnPermissionPromise = promise
-            activity.startActivityForResult(intent, VPN_REQUEST_CODE)
+            return
+        }
+
+        // Store promise and launch dialog
+        // Cancel any pending timer from a previous call
+        vpnPermissionTimer?.cancel()
+        vpnPermissionPromise = promise
+
+        activity.startActivityForResult(intent, VPN_REQUEST_CODE)
+
+        // Safety timeout: if onActivityResult is never called (e.g. MIUI/OneUI
+        // blocks the dialog silently), resolve with false after 8 seconds so the
+        // JS promise does not hang forever and the user sees a helpful message.
+        vpnPermissionTimer = java.util.Timer().also { timer ->
+            timer.schedule(object : java.util.TimerTask() {
+                override fun run() {
+                    val pending = vpnPermissionPromise ?: return
+                    vpnPermissionPromise = null
+                    Log.w(MODULE_NAME, "prepareVpn timed out — dialog may have been blocked by system")
+                    // Resolve false with a special message so JS can distinguish
+                    // "user declined" from "dialog never shown"
+                    pending.reject("VPN_DIALOG_TIMEOUT",
+                        "The Android VPN permission dialog did not appear. " +
+                        "Please go to Settings → Apps → AI CAGE → Permissions and enable VPN manually.")
+                }
+            }, 8000L)
         }
     }
 
@@ -238,6 +261,11 @@ class CageVpnModule(private val reactContext: ReactApplicationContext) :
         data: Intent?,
     ) {
         if (requestCode != VPN_REQUEST_CODE) return
+
+        // Cancel the safety timeout — we got a real result
+        vpnPermissionTimer?.cancel()
+        vpnPermissionTimer = null
+
         val promise = vpnPermissionPromise ?: return
         vpnPermissionPromise = null
 
@@ -245,7 +273,6 @@ class CageVpnModule(private val reactContext: ReactApplicationContext) :
             consentGiven = true
             promise.resolve(true)
         } else {
-            // User declined the system VPN dialog
             consentGiven = false
             promise.resolve(false)
         }

@@ -86,13 +86,20 @@ export function useVpn(): UseVpnReturn {
     setLoading(true);
     setError(null);
     try {
-      // Shows Android system "AI CAGE wants to set up a VPN" dialog
+      // Shows Android system "AI CAGE wants to set up a VPN" dialog.
+      // The Kotlin side has an 8s timeout that rejects with VPN_DIALOG_TIMEOUT
+      // if the system dialog never fires onActivityResult (MIUI/OneUI blocking).
       const granted = await CageVpn.prepareVpn();
       setConsentState(granted ? 'granted' : 'declined');
       return granted;
-    } catch (err) {
+    } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : String(err);
-      setError(msg);
+      // Distinguish timeout (dialog blocked) from explicit user decline
+      const isTimeout = msg.includes('VPN_DIALOG_TIMEOUT') || msg.includes('NO_ACTIVITY');
+      setError(isTimeout
+        ? 'DIALOG_BLOCKED'   // special sentinel — ConsentScreen shows manual guide
+        : msg
+      );
       setConsentState('declined');
       return false;
     } finally {

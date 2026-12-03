@@ -55,16 +55,15 @@ const GUARANTEES = [
 
 export function ConsentScreen({ navigation }: Props) {
   const { requestConsent, loading, error } = useVpn();
-  const [step, setStep] = useState<'info' | 'requesting' | 'declined'>('info');
+  const [step, setStep] = useState<'info' | 'requesting' | 'declined' | 'blocked'>('info');
 
   const handleEnable = async () => {
     setStep('requesting');
-
-    // Gate 2: Android system VPN dialog
     const granted = await requestConsent();
-
     if (granted) {
       navigation.replace('CertInstall');
+    } else if (error === 'DIALOG_BLOCKED') {
+      setStep('blocked');
     } else {
       setStep('declined');
     }
@@ -72,14 +71,12 @@ export function ConsentScreen({ navigation }: Props) {
 
   const handleDeclined = () => {
     Alert.alert(
-      'Protection Disabled',
-      'AI CAGE cannot protect your prompts without the VPN permission. ' +
-        'You can enable it later from the main screen.',
+      'Permission Refused',
+      'You tapped "Deny" on the Android VPN dialog.\n\n' +
+      'AI CAGE needs this permission to intercept and clean your AI prompts on-device. ' +
+      'Your data never leaves your phone.',
       [
-        {
-          text: 'Try Again',
-          onPress: () => setStep('info'),
-        },
+        { text: 'Try Again', onPress: () => setStep('info') },
         {
           text: 'Continue Without Protection',
           style: 'destructive',
@@ -89,13 +86,66 @@ export function ConsentScreen({ navigation }: Props) {
     );
   };
 
-  // useEffect ensures handleDeclined runs only when step transitions to 'declined',
-  // not during the render phase (which would cause a setState-during-render warning).
   useEffect(() => {
     if (step === 'declined') handleDeclined();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [step]);
 
+  // ── Blocked dialog screen (MIUI / OneUI / Android restriction) ───────────
+  if (step === 'blocked') {
+    return (
+      <SafeAreaView style={styles.container}>
+        <ScrollView contentContainerStyle={styles.scroll} showsVerticalScrollIndicator={false}>
+          <View style={styles.header}>
+            <Text style={styles.logo}>⚙️</Text>
+            <Text style={styles.title}>One Manual Step</Text>
+            <Text style={styles.subtitle}>
+              Your phone blocked the automatic VPN permission dialog.{'\n'}
+              Follow these 4 steps — it takes under a minute.
+            </Text>
+          </View>
+
+          <View style={styles.section}>
+            <Text style={styles.sectionTitle}>How to enable it manually</Text>
+            {MANUAL_VPN_STEPS.map((s, i) => (
+              <View key={i} style={styles.manualRow}>
+                <View style={styles.manualBadge}><Text style={styles.manualBadgeText}>{i + 1}</Text></View>
+                <View style={styles.manualContent}>
+                  <Text style={styles.manualStepTitle}>{s.title}</Text>
+                  <Text style={styles.manualStepDesc}>{s.desc}</Text>
+                </View>
+              </View>
+            ))}
+          </View>
+
+          <View style={styles.noteBox}>
+            <Text style={styles.noteText}>
+              Once you tap "Done — Try Again" below, AI CAGE will detect the permission
+              automatically and proceed without showing the dialog again.
+            </Text>
+          </View>
+
+          <TouchableOpacity
+            style={styles.ctaButton}
+            onPress={() => setStep('info')}
+            accessibilityRole="button"
+          >
+            <Text style={styles.ctaText}>Done — Try Again</Text>
+          </TouchableOpacity>
+
+          <TouchableOpacity
+            style={styles.skipButton}
+            onPress={() => navigation.replace('Home')}
+            accessibilityRole="button"
+          >
+            <Text style={styles.skipText}>Continue without protection</Text>
+          </TouchableOpacity>
+        </ScrollView>
+      </SafeAreaView>
+    );
+  }
+
+  // ── Normal consent screen ─────────────────────────────────────────────────
   return (
     <SafeAreaView style={styles.container}>
       <ScrollView
@@ -149,8 +199,8 @@ export function ConsentScreen({ navigation }: Props) {
           </Text>
         </View>
 
-        {/* Error display */}
-        {error && (
+        {/* Error display — only show non-sentinel errors */}
+        {error && error !== 'DIALOG_BLOCKED' && (
           <View style={styles.errorBox}>
             <Text style={styles.errorText}>⚠️ {error}</Text>
           </View>
@@ -184,6 +234,27 @@ export function ConsentScreen({ navigation }: Props) {
     </SafeAreaView>
   );
 }
+
+// ── Static data ───────────────────────────────────────────────────────────────
+
+const MANUAL_VPN_STEPS = [
+  {
+    title: 'Open Android Settings',
+    desc: 'Tap the gear icon on your home screen or pull down the notification bar.',
+  },
+  {
+    title: 'Go to Apps (or Application Manager)',
+    desc: 'Find "AI CAGE" in the list of installed apps.',
+  },
+  {
+    title: 'Tap Permissions',
+    desc: 'Look for "VPN" or "Network" in the permissions list and set it to "Allow".',
+  },
+  {
+    title: 'Come back here and tap "Done — Try Again"',
+    desc: 'AI CAGE will detect the permission and continue automatically.',
+  },
+];
 
 // ── Styles ────────────────────────────────────────────────────────────────────
 
@@ -314,5 +385,40 @@ const styles = StyleSheet.create({
   skipText: {
     color: COLORS.textMuted,
     fontSize: 14,
+  },
+  // Manual VPN guide styles
+  manualRow: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    marginBottom: 18,
+  },
+  manualBadge: {
+    width: 32,
+    height: 32,
+    borderRadius: 16,
+    backgroundColor: COLORS.accent,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginRight: 14,
+    marginTop: 2,
+  },
+  manualBadgeText: {
+    color: '#fff',
+    fontWeight: '800',
+    fontSize: 14,
+  },
+  manualContent: {
+    flex: 1,
+  },
+  manualStepTitle: {
+    fontSize: 15,
+    fontWeight: '700',
+    color: COLORS.text,
+    marginBottom: 3,
+  },
+  manualStepDesc: {
+    fontSize: 13,
+    color: COLORS.textMuted,
+    lineHeight: 19,
   },
 });
