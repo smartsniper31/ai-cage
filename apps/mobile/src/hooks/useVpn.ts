@@ -21,6 +21,8 @@ export type ConsentState =
   | 'declined'     // user declined either screen
   | 'revoked';     // user revoked via Android system settings
 
+export type ConsentResult = 'granted' | 'declined' | 'blocked';
+
 export interface UseVpnReturn {
   /** Whether the VPN tunnel is currently active. */
   vpnActive: boolean;
@@ -33,9 +35,12 @@ export interface UseVpnReturn {
   /**
    * Step 1 of the consent flow — called when the user taps "Enable Protection"
    * on the app-level consent screen. Triggers the Android system VPN dialog.
-   * @returns true if both consents were granted.
+   * @returns 'granted' | 'declined' | 'blocked'
+   *   'granted'  — both app-level and Android system consent obtained
+   *   'declined' — user explicitly tapped Deny on the Android dialog
+   *   'blocked'  — Android system blocked the dialog (MIUI/OneUI/timeout)
    */
-  requestConsent: () => Promise<boolean>;
+  requestConsent: () => Promise<ConsentResult>;
   /** Starts the VPN tunnel. Requires consentState === 'granted'. */
   startVpn: () => Promise<void>;
   /** Stops the VPN tunnel. */
@@ -81,27 +86,21 @@ export function useVpn(): UseVpnReturn {
 
   // ── requestConsent ────────────────────────────────────────────────────────
 
-  const requestConsent = useCallback(async (): Promise<boolean> => {
-    if (Platform.OS !== 'android') return false;
+  const requestConsent = useCallback(async (): Promise<ConsentResult> => {
+    if (Platform.OS !== 'android') return 'declined';
     setLoading(true);
     setError(null);
     try {
-      // Shows Android system "AI CAGE wants to set up a VPN" dialog.
-      // The Kotlin side has an 8s timeout that rejects with VPN_DIALOG_TIMEOUT
-      // if the system dialog never fires onActivityResult (MIUI/OneUI blocking).
       const granted = await CageVpn.prepareVpn();
       setConsentState(granted ? 'granted' : 'declined');
-      return granted;
+      return granted ? 'granted' : 'declined';
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : String(err);
-      // Distinguish timeout (dialog blocked) from explicit user decline
-      const isTimeout = msg.includes('VPN_DIALOG_TIMEOUT') || msg.includes('NO_ACTIVITY');
-      setError(isTimeout
-        ? 'DIALOG_BLOCKED'   // special sentinel — ConsentScreen shows manual guide
-        : msg
-      );
+      const isBlocked = msg.includes('VPN_DIALOG_TIMEOUT') || msg.includes('NO_ACTIVITY');
+      setError(isBlocked ? 'DIALOG_BLOCKED' : msg);
       setConsentState('declined');
-      return false;
+      // Return 'blocked' directly — caller never needs to read error state
+      return isBlocked ? 'blocked' : 'declined';
     } finally {
       setLoading(false);
     }

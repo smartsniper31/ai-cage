@@ -31,7 +31,7 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context';
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
 import type { RootStackParamList } from '../navigation/types';
-import { useVpn } from '../hooks/useVpn';
+import { useVpn, ConsentResult } from '../hooks/useVpn';
 
 type Props = NativeStackScreenProps<RootStackParamList, 'Consent'>;
 
@@ -59,10 +59,11 @@ export function ConsentScreen({ navigation }: Props) {
 
   const handleEnable = async () => {
     setStep('requesting');
-    const granted = await requestConsent();
-    if (granted) {
+    // result is 'granted' | 'declined' | 'blocked' — never read stale error state
+    const result: ConsentResult = await requestConsent();
+    if (result === 'granted') {
       navigation.replace('CertInstall');
-    } else if (error === 'DIALOG_BLOCKED') {
+    } else if (result === 'blocked') {
       setStep('blocked');
     } else {
       setStep('declined');
