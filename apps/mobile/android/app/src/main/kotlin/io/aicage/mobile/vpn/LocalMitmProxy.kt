@@ -184,6 +184,12 @@ class LocalMitmProxy(
             input.read(bodyChars)
             val body = String(bodyChars)
             val cagedBody = cageBridge.cageRequestBody(body)
+            if (cagedBody == null) {
+                Log.w(TAG, "handlePlainHttp: caging failed for ${url.host} — closing (fail-closed)")
+                emitBridgeUnavailable()
+                output.write("HTTP/1.1 503 Service Unavailable\r\nContent-Length: 0\r\n\r\n".toByteArray())
+                return
+            }
             forwardHttp(url, parts[0], headers, cagedBody, output)
         } catch (e: Exception) {
             Log.w(TAG, "Plain HTTP handler error: ${e.message}")
@@ -233,8 +239,14 @@ class LocalMitmProxy(
             sslInput.read(bodyChars)
             val rawBody = String(bodyChars)
 
-            // Cage PII in the request body before forwarding
+            // Cage PII — fail-closed: if null, close connection without forwarding
             val cagedBody = cageBridge.cageRequestBody(rawBody)
+            if (cagedBody == null) {
+                Log.w(TAG, "mitmHttps: caging failed for $host — closing connection (fail-closed)")
+                emitBridgeUnavailable()
+                clientSsl.close()
+                return
+            }
 
             // Forward to real AI server (bypassing our VPN via protect())
             val realSocket = Socket()
@@ -327,5 +339,30 @@ class LocalMitmProxy(
                 out.flush()
             }
         } catch (_: Exception) {}
+    }
+
+    /**
+     * Emits a VpnBridgeUnavailable event to React Native so the UI can
+     * display the honest state: VPN active but cleaning engine inactive.
+     * Called whenever a request is blocked due to caging failure.
+     */
+    private fun emitBridgeUnavailable() {
+        try {
+            cageNativeModule?.let { module ->
+                // Reuse the same DeviceEventEmitter path used by CageVpnModule
+                val ctx = module.reactApplicationContext
+                ctx.getJSModule(
+                    com.facebook.react.modules.core.DeviceEventManagerModule
+                        .RCTDeviceEventEmitter::class.java
+                ).emit(
+                    "VpnBridgeUnavailable",
+                    com.facebook.react.bridge.Arguments.createMap().apply {
+                        putString("reason", "caging_failed")
+                    }
+                )
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "emitBridgeUnavailable failed: ${e.message}")
+        }
     }
 }
