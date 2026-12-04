@@ -1,35 +1,50 @@
 // Copyright (c) 2026 Frikha, Tunisia. All rights reserved.
-// AI CAGE Mobile — Global JS bridge registration for synchronous Kotlin access
+// AI CAGE Mobile — Global JS bridge registration for Kotlin access
 // Licensed under Business Source License 1.1
 
 /**
  * @file cageBridgeGlobal.ts
  *
  * Registers `global.__aiCageCageText` so the Kotlin CageNativeModule can call
- * the PII engine synchronously from the JS thread via evaluateJavaScript().
+ * the PII engine from the JS thread via DeviceEventEmitter/ReactMethod bridge.
  *
  * MUST be imported once at app startup — before the VPN service starts.
  * Import location: App.tsx (top of file, before any other import).
  *
- * SECURITY CONTRACT:
- *   - This function runs in the Hermes JS engine, 100% on-device.
- *   - It calls cageText() from @ai-cage/core — no network, no storage.
- *   - It returns ONLY the cagedText string — never the entities array.
- *     The entities (which contain original PII values) are never passed
- *     to the Kotlin layer.
- *   - If cageText() throws, the original text is returned as a safe fallback.
+ * SECURITY CONTRACT (fail-closed):
+ *   - Returns a structured JSON result: {"ok":true,"result":"..."} on success.
+ *   - Returns {"ok":false,"error":"..."} on ANY exception — never the original text.
+ *   - Kotlin side: if ok==false or JSON is malformed → returns null → request blocked.
+ *   - The entities array (which contains original PII values) is never passed to Kotlin.
+ *   - No network calls, no disk writes. Runs entirely in the Hermes JS engine.
+ *
+ * WHY STRUCTURED RESULT:
+ *   The previous implementation returned the original text on exception, which
+ *   silently bypassed PII protection. The structured result forces Kotlin to
+ *   distinguish success from failure and apply the fail-closed policy.
  */
 
 import { cageText } from '@ai-cage/core';
 
-// Extend the Hermes / React Native global object so TypeScript
-// recognises the properties we register at runtime.
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 const g = globalThis as any;
+
+/** Structured result returned to Kotlin via the bridge */
+export interface CageBridgeResult {
+  ok: true;
+  result: string;
+}
+export interface CageBridgeError {
+  ok: false;
+  error: string;
+}
+export type CageBridgeResponse = CageBridgeResult | CageBridgeError;
 
 /**
  * Registers the global cage function used by CageNativeModule.kt.
  * Call once at app startup.
+ *
+ * Returns a JSON-serialised CageBridgeResponse — never the raw original text.
  */
 export function registerCageBridgeGlobal(): void {
   if (g.__aiCageCageText) {
@@ -39,13 +54,19 @@ export function registerCageBridgeGlobal(): void {
   g.__aiCageCageText = (text: string): string => {
     try {
       const { cagedText } = cageText(text);
-      return cagedText;
+      // Structured success — Kotlin parses ok:true and uses result
+      const response: CageBridgeResponse = { ok: true, result: cagedText };
+      return JSON.stringify(response);
     } catch (err) {
-      console.warn('[AI CAGE] cageText() threw in global bridge:', err);
-      return text;
+      // Structured failure — Kotlin parses ok:false and blocks the request
+      // The original text is NEVER returned here.
+      const msg = err instanceof Error ? err.message : String(err);
+      console.warn('[AI CAGE] cageText() threw in global bridge:', msg);
+      const response: CageBridgeResponse = { ok: false, error: msg };
+      return JSON.stringify(response);
     }
   };
 
   g.__aiCageReady = true;
-  console.log('[AI CAGE] Global cage bridge registered — Hermes engine ready');
+  console.log('[AI CAGE] Global cage bridge registered — Hermes engine ready (fail-closed)');
 }
