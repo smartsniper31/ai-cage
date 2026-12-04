@@ -25,6 +25,7 @@
  */
 
 import { cageText } from '@ai-cage/core';
+import { NativeModules, DeviceEventEmitter } from 'react-native';
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 const g = globalThis as any;
@@ -45,27 +46,59 @@ export type CageBridgeResponse = CageBridgeResult | CageBridgeError;
  * Call once at app startup.
  *
  * Returns a JSON-serialised CageBridgeResponse — never the raw original text.
+ *
+ * Also registers the DeviceEventEmitter listener that receives CageRequest
+ * events from Kotlin and calls deliverCagedResult back via @ReactMethod.
  */
 export function registerCageBridgeGlobal(): void {
   if (g.__aiCageCageText) {
     return;
   }
 
+  // ── 1. Register the cage function ─────────────────────────────────────────
   g.__aiCageCageText = (text: string): string => {
     try {
       const { cagedText } = cageText(text);
-      // Structured success — Kotlin parses ok:true and uses result
       const response: CageBridgeResponse = { ok: true, result: cagedText };
       return JSON.stringify(response);
     } catch (err) {
-      // Structured failure — Kotlin parses ok:false and blocks the request
-      // The original text is NEVER returned here.
       const msg = err instanceof Error ? err.message : String(err);
       console.warn('[AI CAGE] cageText() threw in global bridge:', msg);
       const response: CageBridgeResponse = { ok: false, error: msg };
       return JSON.stringify(response);
     }
   };
+
+  // ── 2. Register the DeviceEventEmitter listener ───────────────────────────
+  // Kotlin emits 'CageRequest' {id, body} from CageNativeModule.emitCageRequest().
+  // We cage the body and call deliverCagedResult() so Kotlin's CountDownLatch fires.
+  //
+  // If NativeModules.CageNativeInternal is unavailable (non-Android, test env),
+  // the listener is still registered but deliverCagedResult is a no-op.
+  const nativeInternal = NativeModules.CageNativeInternal as
+    { deliverCagedResult: (id: string, result: string) => void } | undefined;
+
+  DeviceEventEmitter.addListener(
+    'CageRequest',
+    ({ id, body }: { id: string; body: string }) => {
+      let resultJson: string;
+      try {
+        // __aiCageCageText is already registered above — always returns valid JSON
+        resultJson = g.__aiCageCageText(body) as string;
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        const response: CageBridgeResponse = { ok: false, error: `listener error: ${msg}` };
+        resultJson = JSON.stringify(response);
+      }
+
+      try {
+        nativeInternal?.deliverCagedResult(id, resultJson);
+      } catch (err) {
+        // deliverCagedResult call failed — Kotlin latch will timeout → fail-closed
+        console.warn('[AI CAGE] deliverCagedResult call failed:', err);
+      }
+    },
+  );
 
   g.__aiCageReady = true;
   console.log('[AI CAGE] Global cage bridge registered — Hermes engine ready (fail-closed)');
