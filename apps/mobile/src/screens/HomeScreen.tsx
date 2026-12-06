@@ -288,7 +288,7 @@ export function HomeScreen({ navigation }: Props) {
               <Text style={styles.serviceGroupLabel}>{group.category}</Text>
               {group.items.map((item) => (
                 <View key={item} style={styles.serviceRow}>
-                  <View style={[styles.serviceDot, isProtected && styles.serviceDotActive]} />
+                  <View style={[styles.serviceDot, cardActive && styles.serviceDotActive]} />
                   <Text style={styles.serviceText}>{item}</Text>
                 </View>
               ))}

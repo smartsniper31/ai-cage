@@ -21,7 +21,11 @@ export type ConsentState =
   | 'declined'     // user declined either screen
   | 'revoked';     // user revoked via Android system settings
 
-export type ConsentResult = 'granted' | 'declined' | 'blocked';
+export type ConsentResult =
+  | 'granted'                   // Android confirmed VPN permission
+  | 'declined'                  // User tapped Deny on the Android dialog
+  | 'blocked'                   // Dialog never appeared (MIUI/OneUI/timeout)
+  | 'native_module_unavailable'; // Kotlin module not registered — never shown dialog
 
 export interface UseVpnReturn {
   /** Whether the VPN tunnel is currently active. */
@@ -33,12 +37,15 @@ export interface UseVpnReturn {
   /** Last error message, if any. */
   error: string | null;
   /**
-   * Step 1 of the consent flow — called when the user taps "Enable Protection"
-   * on the app-level consent screen. Triggers the Android system VPN dialog.
-   * @returns 'granted' | 'declined' | 'blocked'
-   *   'granted'  — both app-level and Android system consent obtained
-   *   'declined' — user explicitly tapped Deny on the Android dialog
-   *   'blocked'  — Android system blocked the dialog (MIUI/OneUI/timeout)
+   * Step 1 of the consent flow — called when the user taps "Enable Protection".
+   * Triggers the Android system VPN dialog.
+   *
+   * @returns
+   *   'granted'                    — Android confirmed VPN permission
+   *   'declined'                   — User tapped Deny on the Android dialog
+   *   'blocked'                    — Dialog blocked by system (MIUI/OneUI/timeout)
+   *   'native_module_unavailable'  — Kotlin module not registered (bad build)
+   *                                  NEVER confuse with user denial
    */
   requestConsent: () => Promise<ConsentResult>;
   /** Starts the VPN tunnel. Requires consentState === 'granted'. */
@@ -96,10 +103,20 @@ export function useVpn(): UseVpnReturn {
       return granted ? 'granted' : 'declined';
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : String(err);
+
+      // NATIVE_MODULE_UNAVAILABLE — module not registered in this build.
+      // This is a build/install problem, never a user action.
+      // Must NEVER be shown as "Permission Refused".
+      if (msg.includes('NATIVE_MODULE_UNAVAILABLE')) {
+        setError('NATIVE_MODULE_UNAVAILABLE');
+        setConsentState('declined');
+        return 'native_module_unavailable';
+      }
+
+      // VPN_DIALOG_TIMEOUT / NO_ACTIVITY — dialog was blocked by the OS.
       const isBlocked = msg.includes('VPN_DIALOG_TIMEOUT') || msg.includes('NO_ACTIVITY');
       setError(isBlocked ? 'DIALOG_BLOCKED' : msg);
       setConsentState('declined');
-      // Return 'blocked' directly — caller never needs to read error state
       return isBlocked ? 'blocked' : 'declined';
     } finally {
       setLoading(false);

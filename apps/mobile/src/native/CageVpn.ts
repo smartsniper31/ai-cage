@@ -78,24 +78,35 @@ export interface CageEventPayload {
 
 const { CageVpn: _CageVpn } = NativeModules;
 
+/** Sentinel error code thrown when the Kotlin NativeModule is not registered.
+ *  Distinct from USER_DENIED — the user never saw a dialog. */
+export const NATIVE_MODULE_UNAVAILABLE = 'NATIVE_MODULE_UNAVAILABLE';
+
 if (!_CageVpn && Platform.OS === 'android') {
   console.error(
     '[AI CAGE] CageVpn NativeModule not found. ' +
     'Run `expo prebuild` and rebuild the native Android project. ' +
-    'The module is registered in CageVpnPackage.kt.',
+    'The module is registered via withVpnPermissions.js config plugin.',
   );
 }
 
 /**
  * Typed access to the CageVpn NativeModule.
- * All methods are no-ops on non-Android platforms (graceful degradation).
+ *
+ * On non-Android: all methods resolve gracefully (no-op).
+ * On Android with missing module: prepareVpn() REJECTS with
+ * NATIVE_MODULE_UNAVAILABLE — never resolves false (which would be
+ * misinterpreted as a user denial).
  */
 export const CageVpn: ICageVpnModule = _CageVpn ?? {
-  prepareVpn:   () => Promise.resolve(false),
-  startVpn:     () => Promise.resolve(),
-  stopVpn:      () => Promise.resolve(),
-  getVpnStatus: () => Promise.resolve(false),
-  cageText:     (text: string) => Promise.resolve(text),
+  prepareVpn: () =>
+    Platform.OS === 'android'
+      ? Promise.reject(new Error(NATIVE_MODULE_UNAVAILABLE))
+      : Promise.resolve(false),
+  startVpn:      () => Promise.resolve(),
+  stopVpn:       () => Promise.resolve(),
+  getVpnStatus:  () => Promise.resolve(false),
+  cageText:      (text: string) => Promise.resolve(text),
   installCaCert: () => Promise.resolve(false),
 };
 

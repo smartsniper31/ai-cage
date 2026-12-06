@@ -21,44 +21,12 @@ import java.util.concurrent.atomic.AtomicReference
 /**
  * CageNativeModule — Kotlin → Hermes JS bridge via DeviceEventEmitter.
  *
- * CALL FLOW (Voie A — public RN 0.74 APIs only):
+ * FAIL-CLOSED POLICY: null result → caller blocks request.
  *
- *   Proxy thread (Kotlin)
- *     cageTextSync(text, 5000ms)
- *       1. Generate UUID requestId
- *       2. Store CountDownLatch in pendingRequests[requestId]
- *       3. Emit DeviceEventEmitter event "CageRequest" {id, body}
- *       4. latch.await(5000ms)
- *
- *   JS thread (cageBridgeGlobal.ts listener)
- *       5. DeviceEventEmitter.addListener('CageRequest', ({id, body}) => {
- *              const json = global.__aiCageCageText(body)   // {ok,result}/{ok:false,error}
- *              CageVpn.deliverCagedResult(id, json)         // @ReactMethod
- *          })
- *
- *   Kotlin @ReactMethod deliverCagedResult(id, resultJson)
- *       6. Parse JSON: ok==true → store result; ok==false → store null
- *       7. latch.countDown()
- *
- *   Proxy thread resumes:
- *       8. Returns result or null
- *
- * FAIL-CLOSED POLICY:
- *   - Timeout               → null → CageBridge closes the connection (no body sent)
- *   - ok==false (exception) → null → same
- *   - JSON malformed        → null → same
- *   - Interrupted           → null → same
- *   - JS listener absent    → timeout → null → same
- *
- * THREADING:
- *   pendingRequests and pendingResults use ConcurrentHashMap — safe for concurrent
- *   calls from multiple proxy threads. Each request has a unique UUID so responses
- *   are never mixed between concurrent calls.
- *
- * LIFECYCLE:
- *   On service stop, proxy threads are interrupted. InterruptedException in
- *   latch.await() catches this, sets null, and cleans up the maps.
- *   Late deliverCagedResult calls find no entry in pendingRequests — ignored safely.
+ * CONCURRENTHASHMAP NULL SAFETY:
+ *   ConcurrentHashMap does not accept null values (throws NullPointerException).
+ *   We use a sealed class CageResult to represent success/failure explicitly
+ *   instead of storing null in the map.
  */
 class CageNativeModule(
     private val reactContext: ReactApplicationContext,
@@ -66,14 +34,17 @@ class CageNativeModule(
 
     companion object {
         private const val TAG = "CageNativeModule"
-        // Event name emitted to JS — must match the listener in cageBridgeGlobal.ts
         const val EVENT_CAGE_REQUEST = "CageRequest"
     }
 
-    // Map requestId → CountDownLatch (one per in-flight request)
+    /** Explicit result type — avoids null in ConcurrentHashMap */
+    private sealed class CageResult {
+        data class Success(val text: String) : CageResult()
+        object Failure : CageResult()
+    }
+
     private val pendingRequests = ConcurrentHashMap<String, CountDownLatch>()
-    // Map requestId → caged result (null = failure/timeout)
-    private val pendingResults  = ConcurrentHashMap<String, String?>()
+    private val pendingResults  = ConcurrentHashMap<String, CageResult>()
 
     override fun getName(): String = "CageNativeInternal"
 
@@ -95,8 +66,6 @@ class CageNativeModule(
         val latch = CountDownLatch(1)
         pendingRequests[id] = latch
 
-        // Emit to JS — if no listener is registered the event is silently dropped,
-        // the latch will expire, and we return null (fail-closed).
         emitCageRequest(id, text)
 
         return try {
@@ -109,7 +78,10 @@ class CageNativeModule(
             } else {
                 val result = pendingResults.remove(id)
                 pendingRequests.remove(id)
-                result  // null means ok:false from JS → caller blocks request
+                when (result) {
+                    is CageResult.Success -> result.text
+                    is CageResult.Failure, null -> null
+                }
             }
         } catch (e: InterruptedException) {
             Log.w(TAG, "cageTextSync[$id] interrupted — blocking request")
@@ -144,16 +116,16 @@ class CageNativeModule(
             val obj = JSONObject(resultJson)
             if (obj.getBoolean("ok")) {
                 val cagedText = obj.getString("result")
-                pendingResults[id] = cagedText
+                pendingResults[id] = CageResult.Success(cagedText)
                 Log.d(TAG, "deliverCagedResult[$id] ok, caged length=${cagedText.length}")
             } else {
                 val errorMsg = obj.optString("error", "unknown")
                 Log.w(TAG, "deliverCagedResult[$id] ok:false — $errorMsg — blocking request")
-                pendingResults[id] = null
+                pendingResults[id] = CageResult.Failure
             }
         } catch (e: Exception) {
             Log.e(TAG, "deliverCagedResult[$id] JSON parse error: ${e.message} — blocking request")
-            pendingResults[id] = null
+            pendingResults[id] = CageResult.Failure
         } finally {
             latch.countDown()
         }
