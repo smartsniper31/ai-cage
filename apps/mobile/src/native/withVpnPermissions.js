@@ -42,8 +42,10 @@ Object.defineProperty(exports, "__esModule", { value: true });
  *   existing import line.
  */
 
-const { withAndroidManifest, withMainApplication } =
+const { withAndroidManifest, withMainApplication, withDangerousMod } =
   require("expo/config-plugins");
+const path = require("path");
+const fs   = require("fs");
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Step 1 & 2 — AndroidManifest
@@ -179,12 +181,90 @@ function withVpnPackage(config) {
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
+// Step 4 — Copy Kotlin VPN sources into the generated android/ source set
+//
+// WHY THIS IS NECESSARY:
+//   expo prebuild --clean regenerates android/ from scratch. The Kotlin VPN
+//   sources live in android/app/src/main/kotlin/ and are tracked in git, but
+//   expo prebuild wipes and recreates android/. EAS Build does NOT run
+//   `git checkout HEAD` to restore them (unlike Codemagic which did).
+//   Without this step, CageVpnPackage.kt and its siblings are absent from the
+//   source set → Kotlin compiler throws "Unresolved reference: vpn".
+//
+//   withDangerousMod runs after all other mods, just before prebuild writes the
+//   android/ folder. We copy the Kotlin sources from their git-tracked location
+//   into the destination source set so Gradle can compile them.
+// ─────────────────────────────────────────────────────────────────────────────
+
+function withVpnKotlinSources(config) {
+  return withDangerousMod(config, [
+    "android",
+    async (mod) => {
+      const projectRoot = mod.modRequest.projectRoot;
+
+      // Source: permanent location outside android/ (not wiped by prebuild --clean)
+      const sourceDir = path.join(
+        projectRoot,
+        "src",
+        "android-sources",
+        "io",
+        "aicage",
+        "mobile",
+        "vpn"
+      );
+
+      // Destination: the kotlin source set that Gradle compiles
+      const destDir = path.join(
+        projectRoot,
+        "android",
+        "app",
+        "src",
+        "main",
+        "kotlin",
+        "io",
+        "aicage",
+        "mobile",
+        "vpn"
+      );
+
+      if (!fs.existsSync(sourceDir)) {
+        console.error(
+          `[AI CAGE withVpnPermissions] MISSING source directory: ${sourceDir}\n` +
+            `  Run: cp -r android/app/src/main/kotlin/io/aicage/mobile/vpn src/android-sources/io/aicage/mobile/`
+        );
+        return mod;
+      }
+
+      // Create destination directory if it doesn't exist
+      fs.mkdirSync(destDir, { recursive: true });
+
+      // Copy each .kt file from permanent source to android/ source set
+      const files = fs.readdirSync(sourceDir).filter((f) => f.endsWith(".kt"));
+      let copied = 0;
+      for (const file of files) {
+        const src  = path.join(sourceDir, file);
+        const dest = path.join(destDir, file);
+        fs.copyFileSync(src, dest);
+        copied++;
+      }
+
+      console.log(
+        `[AI CAGE withVpnPermissions] Copied ${copied} Kotlin VPN source files to android source set.`
+      );
+
+      return mod;
+    },
+  ]);
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
 // Compose & export
 // ─────────────────────────────────────────────────────────────────────────────
 
 const withVpnPermissions = (config) => {
   config = withVpnManifest(config);
   config = withVpnPackage(config);
+  config = withVpnKotlinSources(config);
   return config;
 };
 
