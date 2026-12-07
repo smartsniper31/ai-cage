@@ -12,6 +12,7 @@ import android.content.IntentFilter
 import android.net.VpnService
 import android.os.Environment
 import android.security.KeyChain
+import android.util.Log
 import com.facebook.react.bridge.*
 import com.facebook.react.modules.core.DeviceEventManagerModule
 import java.io.File
