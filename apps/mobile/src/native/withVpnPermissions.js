@@ -150,12 +150,15 @@ function withVpnPackage(config) {
           ' PackageList(this).packages.also { it.add(CageVpnPackage()) }'
       );
     } else if (formB.test(contents)) {
+      // For block-body form, inject before `return` only if not already present
+      // The committed MainApplication.kt already has packages.add(CageVpnPackage())
+      // so the idempotency guard at the top of this function covers it.
       contents = contents.replace(formB, (match) =>
         match.replace(
           'return PackageList(this).packages',
-          'val pkgs = PackageList(this).packages\n' +
-            '        pkgs.add(CageVpnPackage())\n' +
-            '        return pkgs'
+          'val packages = PackageList(this).packages\n' +
+            '            packages.add(CageVpnPackage())\n' +
+            '            return packages'
         )
       );
     } else {
