@@ -42,7 +42,7 @@ Object.defineProperty(exports, "__esModule", { value: true });
  *   existing import line.
  */
 
-const { withAndroidManifest, withMainApplication, withDangerousMod, withAppBuildGradle } =
+const { withAndroidManifest, withMainApplication, withDangerousMod, withAppBuildGradle, withGradleProperties } =
   require("expo/config-plugins");
 const path = require("path");
 const fs   = require("fs");
@@ -181,7 +181,53 @@ function withVpnPackage(config) {
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
-// Step 3b — app/build.gradle: add BouncyCastle dependencies
+// Step 3c — gradle.properties: disable Jetifier
+//
+// BouncyCastle bcprov-jdk18on-1.78.1 is compiled with Java 21 (class file
+// major version 65). Jetifier cannot read class files beyond Java 11.
+// Since RN 0.74 + Expo SDK 51 are fully AndroidX-compatible, Jetifier is
+// unnecessary and must be disabled to avoid:
+//   "Failed to transform bcprov-jdk18on-1.78.1.jar using Jetifier.
+//    Unsupported class file major version 65."
+//
+// android.jetifier.ignorelist was attempted but did not reliably skip the
+// transform across all AGP versions used by EAS. Disabling Jetifier entirely
+// is the correct fix when the project is fully AndroidX.
+// ─────────────────────────────────────────────────────────────────────────────
+
+function withJetifierDisabled(config) {
+  return withGradleProperties(config, (mod) => {
+    const props = mod.modResults;
+
+    // Remove enableJetifier=true if present
+    const enableIdx = props.findIndex(
+      (p) => p.type === "property" && p.key === "android.enableJetifier"
+    );
+    if (enableIdx !== -1) {
+      props.splice(enableIdx, 1);
+    }
+
+    // Remove ignorelist if present (no longer needed)
+    const ignoreIdx = props.findIndex(
+      (p) => p.type === "property" && p.key === "android.jetifier.ignorelist"
+    );
+    if (ignoreIdx !== -1) {
+      props.splice(ignoreIdx, 1);
+    }
+
+    // Set enableJetifier=false
+    props.push({
+      type: "property",
+      key: "android.enableJetifier",
+      value: "false",
+    });
+
+    console.log(
+      "[AI CAGE withVpnPermissions] android.enableJetifier=false set in gradle.properties."
+    );
+    return mod;
+  });
+}
 //
 // expo prebuild regenerates app/build.gradle and removes any manually added
 // dependencies. We re-add them here so LocalCertManager.kt can compile.
@@ -290,6 +336,7 @@ function withVpnKotlinSources(config) {
 const withVpnPermissions = (config) => {
   config = withVpnManifest(config);
   config = withVpnPackage(config);
+  config = withJetifierDisabled(config);
   config = withBouncyCastle(config);
   config = withVpnKotlinSources(config);
   return config;
