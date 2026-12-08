@@ -48,7 +48,25 @@ class CageNativeModule(
 
     override fun getName(): String = "CageNativeInternal"
 
-    // ── Public API called from CageBridge (proxy threads) ────────────────────
+    // ── Public event emitter (called by LocalMitmProxy) ───────────────────────
+
+    /**
+     * Emits a VpnBridgeUnavailable event to React Native.
+     * Public so LocalMitmProxy can call it without accessing the
+     * protected reactApplicationContext directly.
+     */
+    fun emitBridgeUnavailable() {
+        try {
+            reactContext
+                .getJSModule(DeviceEventManagerModule.RCTDeviceEventEmitter::class.java)
+                .emit(
+                    "VpnBridgeUnavailable",
+                    Arguments.createMap().apply { putString("reason", "caging_failed") }
+                )
+        } catch (e: Exception) {
+            Log.w(TAG, "emitBridgeUnavailable failed: ${e.message}")
+        }
+    }
 
     /**
      * Cages [text] by calling the Hermes JS engine via DeviceEventEmitter.

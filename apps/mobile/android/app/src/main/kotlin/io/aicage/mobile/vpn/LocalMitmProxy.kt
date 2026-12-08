@@ -345,22 +345,12 @@ class LocalMitmProxy(
      * Emits a VpnBridgeUnavailable event to React Native so the UI can
      * display the honest state: VPN active but cleaning engine inactive.
      * Called whenever a request is blocked due to caging failure.
+     * Uses CageNativeModule.emitBridgeUnavailable() to avoid accessing
+     * the protected reactApplicationContext from outside the module.
      */
     private fun emitBridgeUnavailable() {
         try {
-            cageNativeModule?.let { module ->
-                // Reuse the same DeviceEventEmitter path used by CageVpnModule
-                val ctx = module.reactApplicationContext
-                ctx.getJSModule(
-                    com.facebook.react.modules.core.DeviceEventManagerModule
-                        .RCTDeviceEventEmitter::class.java
-                ).emit(
-                    "VpnBridgeUnavailable",
-                    com.facebook.react.bridge.Arguments.createMap().apply {
-                        putString("reason", "caging_failed")
-                    }
-                )
-            }
+            cageNativeModule?.emitBridgeUnavailable()
         } catch (e: Exception) {
             Log.w(TAG, "emitBridgeUnavailable failed: ${e.message}")
         }

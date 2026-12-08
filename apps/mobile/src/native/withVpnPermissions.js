@@ -42,7 +42,7 @@ Object.defineProperty(exports, "__esModule", { value: true });
  *   existing import line.
  */
 
-const { withAndroidManifest, withMainApplication, withDangerousMod } =
+const { withAndroidManifest, withMainApplication, withDangerousMod, withAppBuildGradle } =
   require("expo/config-plugins");
 const path = require("path");
 const fs   = require("fs");
@@ -181,7 +181,33 @@ function withVpnPackage(config) {
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
-// Step 4 — Copy Kotlin VPN sources into the generated android/ source set
+// Step 3b — app/build.gradle: add BouncyCastle dependencies
+//
+// expo prebuild regenerates app/build.gradle and removes any manually added
+// dependencies. We re-add them here so LocalCertManager.kt can compile.
+// ─────────────────────────────────────────────────────────────────────────────
+
+function withBouncyCastle(config) {
+  return withAppBuildGradle(config, (mod) => {
+    const contents = mod.modResults.contents;
+
+    // Idempotency guard
+    if (contents.includes("bcpkix-jdk18on")) {
+      return mod;
+    }
+
+    const bcBlock =
+      "\n// AI CAGE — BouncyCastle for on-device TLS certificate generation\n" +
+      "dependencies {\n" +
+      '    implementation "org.bouncycastle:bcpkix-jdk18on:1.78.1"\n' +
+      '    implementation "org.bouncycastle:bcprov-jdk18on:1.78.1"\n' +
+      "}\n";
+
+    mod.modResults.contents = contents + bcBlock;
+    console.log("[AI CAGE withVpnPermissions] BouncyCastle added to app/build.gradle.");
+    return mod;
+  });
+}
 //
 // WHY THIS IS NECESSARY:
 //   expo prebuild --clean regenerates android/ from scratch. The Kotlin VPN
@@ -264,6 +290,7 @@ function withVpnKotlinSources(config) {
 const withVpnPermissions = (config) => {
   config = withVpnManifest(config);
   config = withVpnPackage(config);
+  config = withBouncyCastle(config);
   config = withVpnKotlinSources(config);
   return config;
 };
