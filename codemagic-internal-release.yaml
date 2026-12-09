@@ -1,0 +1,337 @@
+# =============================================================================
+# AI CAGE Mobile — Codemagic Internal Release APK Build
+# =============================================================================
+#
+# INTERNAL TEST BUILD ONLY — NOT FOR PRODUCTION DISTRIBUTION
+#
+# Builds an internal release APK for testing VPN module registration
+# and compilation fixes without affecting production workflows.
+#
+# KEY DIFFERENCES FROM MAIN WORKFLOW:
+# 1. Builds assembleRelease (not assembleDebug)
+# 2. Uses test keystore for internal signing
+# 3. No email notifications (internal only)
+# 4. Manual trigger only — won't auto-build on push
+# 5. Includes verification steps for MainApplication and CageVpnPackage
+#
+# =============================================================================
+workflows:
+  internal-release-apk:
+    name: AI CAGE Internal Release APK
+    max_build_duration: 75
+    
+    # MANUAL TRIGGER ONLY — no automatic builds
+    triggering:
+      events:
+        - manual
+      branch_patterns:
+        - pattern: 'fix/codemagic-release-build'
+          include: true
+          source: true
+    
+    environment:
+      node: 20.11.0
+      java: 17
+      groups:
+        - test_keys
+    
+    scripts:
+      - name: Enable pnpm via corepack
+        script: |
+          corepack enable
+          corepack prepare pnpm@9.0.0 --activate
+          pnpm --version
+
+      - name: Install dependencies
+        script: |
+          cd $CM_BUILD_DIR
+          pnpm install --no-frozen-lockfile
+
+      - name: Build core packages
+        script: |
+          cd $CM_BUILD_DIR
+          pnpm --filter "@ai-cage/presidio-lite" build
+          pnpm --filter "@ai-cage/core" build
+
+      - name: Run tests
+        script: |
+          cd $CM_BUILD_DIR
+          pnpm test
+
+      - name: TypeScript check
+        script: |
+          cd $CM_BUILD_DIR/apps/mobile
+          npx tsc --noEmit
+
+      - name: Set NODE_PATH for pnpm monorepo resolution
+        script: |
+          set -e
+          MOBILE="$CM_BUILD_DIR/apps/mobile"
+
+          RN_PKG_JSON=$(cd "$MOBILE" && node --print "require.resolve('react-native/package.json')")
+          RN_PNPM_NM=$(dirname "$(dirname "$RN_PKG_JSON")")
+
+          echo "[NODE_PATH] react-native pnpm store node_modules: $RN_PNPM_NM"
+
+          GRADLE_PLUGIN_CHECK="$RN_PNPM_NM/@react-native/gradle-plugin"
+          if [ ! -d "$GRADLE_PLUGIN_CHECK" ]; then
+            echo "[NODE_PATH] WARNING: gradle-plugin not found as sibling, trying dedicated pnpm entry..."
+            GRADLE_ENTRY=$(ls "$CM_BUILD_DIR/node_modules/.pnpm/" | grep "@react-native+gradle-plugin" | head -1)
+            RN_PNPM_NM="$CM_BUILD_DIR/node_modules/.pnpm/$GRADLE_ENTRY/node_modules"
+            echo "[NODE_PATH] fallback store: $RN_PNPM_NM"
+          fi
+
+          echo "NODE_PATH=$RN_PNPM_NM" >> $CM_ENV
+          echo "[NODE_PATH] exported: $RN_PNPM_NM"
+
+          # Verify gradle-plugin is resolvable
+          RESOLVED=$(cd "$MOBILE" && NODE_PATH="$RN_PNPM_NM" node --print \
+            "require.resolve('@react-native/gradle-plugin/package.json')")
+          echo "[NODE_PATH] smoke test: $RESOLVED"
+          if echo "$RESOLVED" | grep -q "null\|Error\|Cannot"; then
+            echo "[NODE_PATH] FAIL: could not resolve @react-native/gradle-plugin"
+            exit 1
+          fi
+          echo "[NODE_PATH] OK — gradle-plugin resolvable"
+
+      - name: Expo prebuild for release
+        script: |
+          set -e
+          cd $CM_BUILD_DIR/apps/mobile
+
+          # NODE_PATH is now set from the previous step
+          echo "[prebuild] NODE_PATH=$NODE_PATH"
+          echo "[prebuild] Running expo prebuild for Android release..."
+          npx expo prebuild --platform android --clean
+
+          echo "[prebuild] Generated Android structure:"
+          ls -la android/
+          echo "[prebuild] gradle.properties content:"
+          cat android/gradle.properties
+
+      - name: Verify MainApplication generation
+        script: |
+          set -e
+          MAIN_APP="$CM_BUILD_DIR/apps/mobile/android/app/src/main/kotlin/io/aicage/mobile/MainApplication.kt"
+          
+          echo "[verify] Checking MainApplication.kt..."
+          if [ ! -f "$MAIN_APP" ]; then
+            echo "[verify] ERROR: MainApplication.kt not found"
+            exit 1
+          fi
+          
+          echo "[verify] MainApplication.kt exists"
+          echo "[verify] Checking for CageVpnPackage import..."
+          if ! grep -q "import io.aicage.mobile.vpn.CageVpnPackage" "$MAIN_APP"; then
+            echo "[verify] ERROR: CageVpnPackage import missing"
+            echo "[verify] MainApplication.kt content:"
+            cat "$MAIN_APP"
+            exit 1
+          fi
+          
+          echo "[verify] Checking for CageVpnPackage registration in getPackages()..."
+          if ! grep -q "CageVpnPackage()" "$MAIN_APP"; then
+            echo "[verify] ERROR: CageVpnPackage registration missing"
+            exit 1
+          fi
+          
+          echo "[verify] ✓ MainApplication correctly configured"
+
+      - name: Verify Kotlin VPN sources copied
+        script: |
+          set -e
+          VPN_SRC_DIR="$CM_BUILD_DIR/apps/mobile/android/app/src/main/kotlin/io/aicage/mobile/vpn"
+          
+          echo "[verify] Checking VPN source files..."
+          if [ ! -d "$VPN_SRC_DIR" ]; then
+            echo "[verify] ERROR: VPN source directory not found"
+            exit 1
+          fi
+          
+          REQUIRED_FILES=(
+            "AiCageVpnService.kt"
+            "AiEndpointMatcher.kt"
+            "CageBridge.kt"
+            "CageNativeModule.kt"
+            "CageVpnModule.kt"
+            "CageVpnPackage.kt"
+            "LocalCertManager.kt"
+            "LocalMitmProxy.kt"
+          )
+          
+          missing=0
+          for file in "${REQUIRED_FILES[@]}"; do
+            if [ ! -f "$VPN_SRC_DIR/$file" ]; then
+              echo "[verify] ERROR: Missing $file"
+              missing=$((missing + 1))
+            fi
+          done
+          
+          if [ $missing -gt 0 ]; then
+            echo "[verify] ERROR: $missing required Kotlin files missing"
+            exit 1
+          fi
+          
+          echo "[verify] ✓ All 8 Kotlin VPN source files present"
+
+      - name: Verify Jetifier disabled
+        script: |
+          set -e
+          GRADLE_PROPS="$CM_BUILD_DIR/apps/mobile/android/gradle.properties"
+          
+          echo "[verify] Checking Jetifier configuration..."
+          if ! grep -q "^android.enableJetifier=false" "$GRADLE_PROPS"; then
+            echo "[verify] ERROR: android.enableJetifier not set to false"
+            echo "[verify] gradle.properties content:"
+            cat "$GRADLE_PROPS"
+            exit 1
+          fi
+          
+          echo "[verify] ✓ Jetifier disabled (android.enableJetifier=false)"
+
+      - name: Verify BouncyCastle dependencies
+        script: |
+          set -e
+          BUILD_GRADLE="$CM_BUILD_DIR/apps/mobile/android/app/build.gradle"
+          
+          echo "[verify] Checking BouncyCastle dependencies..."
+          if ! grep -q 'implementation "org.bouncycastle:bcpkix-jdk18on:1.78.1"' "$BUILD_GRADLE"; then
+            echo "[verify] ERROR: bcpkix-jdk18on dependency missing"
+            exit 1
+          fi
+          
+          if ! grep -q 'implementation "org.bouncycastle:bcprov-jdk18on:1.78.1"' "$BUILD_GRADLE"; then
+            echo "[verify] ERROR: bcprov-jdk18on dependency missing"
+            exit 1
+          fi
+          
+          echo "[verify] ✓ BouncyCastle dependencies present"
+
+      - name: Apply Android build patches
+        script: |
+          set -e
+          cd $CM_BUILD_DIR
+          
+          # Run patch script for settings.gradle
+          MOBILE="$CM_BUILD_DIR/apps/mobile"
+          SETTINGS="$MOBILE/android/settings.gradle"
+          APP_BUILD="$MOBILE/android/app/build.gradle"
+          PATCH_SCRIPT="$MOBILE/scripts/patch-android.mjs"
+          
+          # Resolve package paths
+          PLUGIN=$(cd "$MOBILE" && node -e "
+            var p = require.resolve('@react-native/gradle-plugin/package.json');
+            process.stdout.write(require('path').dirname(p));
+          ")
+          
+          RN_PKG=$(cd "$MOBILE" && node -e "
+            process.stdout.write(require('path').dirname(require.resolve('react-native/package.json')));
+          ")
+          
+          RNC_PKG=$(cd "$MOBILE" && node -e "
+            try {
+              var rn = require.resolve('react-native/package.json');
+              var p = require.resolve('@react-native-community/cli-platform-android/package.json', {paths:[require('path').dirname(rn)]});
+              process.stdout.write(require('path').dirname(p));
+            } catch(e) {
+              var p2 = require.resolve('@react-native-community/cli-platform-android/package.json');
+              process.stdout.write(require('path').dirname(p2));
+            }
+          ")
+          
+          EXPO_PKG=$(cd "$MOBILE" && node -e "
+            process.stdout.write(require('path').dirname(require.resolve('expo/package.json')));
+          ")
+          
+          echo "[patch] Running Android build patch..."
+          node "$PATCH_SCRIPT" \
+            "$SETTINGS" \
+            "$APP_BUILD" \
+            "$PLUGIN" \
+            "$RN_PKG" \
+            "$RNC_PKG" \
+            "$EXPO_PKG"
+          
+          echo "[patch] ✓ Android build files patched"
+
+      - name: Setup test keystore for release signing
+        script: |
+          set -e
+          KEYSTORE_DIR="$CM_BUILD_DIR/apps/mobile/android/app"
+          
+          echo "[keystore] Creating test keystore for internal release..."
+          
+          # Create keystore properties file
+          cat > "$KEYSTORE_DIR/keystore.properties" << EOF
+          storeFile=test-release.keystore
+          storePassword=testpassword
+          keyAlias=testkey
+          keyPassword=testpassword
+          EOF
+          
+          # Generate test keystore (valid for 10000 days)
+          keytool -genkeypair \
+            -v \
+            -keystore "$KEYSTORE_DIR/test-release.keystore" \
+            -alias testkey \
+            -keyalg RSA \
+            -keysize 2048 \
+            -validity 10000 \
+            -storepass testpassword \
+            -keypass testpassword \
+            -dname "CN=AI CAGE Test, OU=Development, O=AI CAGE, L=Tunis, ST=Tunisia, C=TN"
+          
+          echo "[keystore] ✓ Test keystore created"
+
+      - name: Build Android release APK
+        script: |
+          set -e
+          cd $CM_BUILD_DIR/apps/mobile/android
+          
+          echo "[gradle] Building release APK..."
+          echo "[gradle] NODE_PATH=$NODE_PATH"
+          
+          # Clean build to ensure fresh compilation
+          ./gradlew clean
+          
+          # Build release APK with test signing
+          ./gradlew assembleRelease --no-daemon --console=plain
+          
+          echo "[gradle] ✓ Release build completed"
+
+      - name: Verify APK artifact
+        script: |
+          set -e
+          APK_PATH="$CM_BUILD_DIR/apps/mobile/android/app/build/outputs/apk/release/app-release.apk"
+          
+          echo "[artifact] Checking APK artifact..."
+          if [ ! -f "$APK_PATH" ]; then
+            echo "[artifact] ERROR: Release APK not found at $APK_PATH"
+            echo "[artifact] Available files in apk/release/:"
+            ls -la "$CM_BUILD_DIR/apps/mobile/android/app/build/outputs/apk/release/" || true
+            exit 1
+          fi
+          
+          APK_SIZE=$(du -h "$APK_PATH" | cut -f1)
+          echo "[artifact] Release APK size: $APK_SIZE"
+          
+          # Basic APK structure check
+          echo "[artifact] Checking APK structure..."
+          if ! unzip -l "$APK_PATH" | grep -q "AndroidManifest.xml"; then
+            echo "[artifact] WARNING: AndroidManifest.xml not found in APK"
+          fi
+          
+          echo "[artifact] ✓ Release APK verified: $APK_PATH"
+
+    artifacts:
+      - apps/mobile/android/app/build/outputs/apk/release/app-release.apk
+      - apps/mobile/android/app/keystore.properties
+      - apps/mobile/android/app/test-release.keystore
+
+    publishing:
+      # No email notifications for internal builds
+      email:
+        notify:
+          success: false
+          failure: false
+
