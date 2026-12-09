@@ -25,6 +25,9 @@ workflows:
       events:
         - manual
       branch_patterns:
+        - pattern: 'master'
+          include: true
+          source: true
         - pattern: 'fix/codemagic-release-build'
           include: true
           source: true
