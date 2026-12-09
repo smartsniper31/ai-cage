@@ -187,13 +187,20 @@ if (idx !== -1) {
 // bottom of app/build.gradle that applies native_modules.gradle and calls
 // applyNativeModulesAppBuildGradle(project). Adding it again produces:
 //   "Cannot add task 'generatePackageList' as a task with that name already exists."
-// We only append BouncyCastle dependencies here.
-appBuild += '\n' +
-  '// AI CAGE -- BouncyCastle for on-device MITM proxy CA (LocalCertManager)\n' +
-  'dependencies {\n' +
-  '    implementation "org.bouncycastle:bcpkix-jdk18on:1.78.1"\n' +
-  '    implementation "org.bouncycastle:bcprov-jdk18on:1.78.1"\n' +
-  '}\n';
+// 
+// BouncyCastle dependencies are added by the withVpnPermissions config plugin.
+// Check if they're already present before adding.
+if (!appBuild.includes('bcpkix-jdk18on')) {
+  appBuild += '\n' +
+    '// AI CAGE -- BouncyCastle for on-device MITM proxy CA (LocalCertManager)\n' +
+    'dependencies {\n' +
+    '    implementation "org.bouncycastle:bcpkix-jdk18on:1.78.1"\n' +
+    '    implementation "org.bouncycastle:bcprov-jdk18on:1.78.1"\n' +
+    '}\n';
+  console.log('[patch] Added BouncyCastle dependencies');
+} else {
+  console.log('[patch] BouncyCastle dependencies already present (added by config plugin)');
+}
 
 writeFileSync(appBuildPath, appBuild);
 console.log('[patch] app/build.gradle written OK');

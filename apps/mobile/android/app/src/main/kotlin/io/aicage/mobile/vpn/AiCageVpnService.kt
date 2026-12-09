@@ -156,6 +156,10 @@ class AiCageVpnService : VpnService() {
     // ── Status broadcast (consumed by React Native module) ──────────────────
 
     private fun broadcastStatus(active: Boolean) {
+        // Persist so CageVpnModule.getVpnStatus() survives process recreation
+        getSharedPreferences("ai_cage_vpn_state", MODE_PRIVATE)
+            .edit().putBoolean("vpn_active", active).apply()
+
         val intent = Intent("io.aicage.mobile.vpn.STATUS")
         intent.putExtra("active", active)
         sendBroadcast(intent)
@@ -184,10 +188,33 @@ class AiCageVpnService : VpnService() {
 
         return Notification.Builder(this, NOTIFICATION_CHANNEL_ID)
             .setContentTitle("AI CAGE Active")
-            .setContentText("Your AI prompts are protected")
+            .setContentText("VPN tunnel active — waiting for AI traffic")
             .setSmallIcon(android.R.drawable.ic_lock_lock)
             .setContentIntent(pendingIntent)
             .setOngoing(true)
             .build()
+    }
+
+    /** Updates the persistent notification to reflect current cleaning status. */
+    internal fun updateNotification(cleaning: Boolean) {
+        val nm = getSystemService(NOTIFICATION_SERVICE) as NotificationManager
+        val launchIntent = packageManager.getLaunchIntentForPackage(packageName)
+        val pendingIntent = PendingIntent.getActivity(
+            this, 0, launchIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        val (title, text) = if (cleaning) {
+            "AI CAGE — Protecting" to "Prompts are being cleaned before sending"
+        } else {
+            "AI CAGE — Engine inactive" to "Requests blocked until cleaning resumes"
+        }
+        val notification = Notification.Builder(this, NOTIFICATION_CHANNEL_ID)
+            .setContentTitle(title)
+            .setContentText(text)
+            .setSmallIcon(android.R.drawable.ic_lock_lock)
+            .setContentIntent(pendingIntent)
+            .setOngoing(true)
+            .build()
+        nm.notify(NOTIFICATION_ID, notification)
     }
 }

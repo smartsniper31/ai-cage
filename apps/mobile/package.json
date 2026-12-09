@@ -11,7 +11,7 @@
     "build:aab": "eas build --platform android --profile production",
     "lint": "eslint src --ext .ts,.tsx",
     "type-check": "tsc --noEmit",
-    "test": "jest --testPathPattern=src",
+    "test": "jest --testPathPatterns=src",
     "eas-build-post-install": "cd ../.. && pnpm --filter @ai-cage/presidio-lite build && pnpm --filter @ai-cage/core build"
   },
   "dependencies": {

@@ -10,29 +10,25 @@ import org.json.JSONObject
 /**
  * CageBridge — calls the AI CAGE PII engine from Kotlin.
  *
- * The @ai-cage/core package is TypeScript. In the Expo / React Native
- * runtime, the JS engine (Hermes) runs in the same process. We call the
- * cage engine via the React Native JS bridge using a named NativeModule.
+ * FAIL-CLOSED POLICY (audit requirement):
+ *   If caging fails for ANY reason (bridge unavailable, timeout, JS exception,
+ *   JSON parse error), this class returns null. The caller (LocalMitmProxy)
+ *   MUST close the connection without transmitting the body.
+ *
+ *   The original body is NEVER returned as a fallback. This is a deliberate
+ *   security decision: sending uncaged PII is worse than a failed request.
  *
  * CALL FLOW:
  *   LocalMitmProxy (Kotlin)
  *     → CageBridge.cageRequestBody()
- *       → CageNativeModule (Kotlin NativeModule, runs on JS thread)
- *         → JavaScript: cageText(body) from @ai-cage/core
- *           → returns cagedBody string
- *       ← cagedBody
- *     ← cagedBody string
- *
- * THREADING NOTE:
- *   The JS bridge is asynchronous. CageBridge uses a blocking call with a
- *   timeout (default 5s). If the bridge doesn't respond in time (e.g. app
- *   is backgrounded), the original body is returned UNCHANGED as a safe
- *   fallback — better to send uncaged data than to drop the request.
- *
- * SECURITY CONTRACT:
- *   - If caging fails for any reason, we return the original body.
- *   - We NEVER drop the user's request silently.
- *   - Cage failures are logged and surfaced to the UI via event emitter.
+ *       → CageNativeModule.cageTextSync()
+ *         → DeviceEventEmitter "CageRequest" {id, body}
+ *           → JS: __aiCageCageText(body) → {ok,result}/{ok:false,error}
+ *           → @ReactMethod deliverCagedResult(id, json)
+ *         ← CountDownLatch released
+ *       ← null (failure) or cagedText (success)
+ *     ← null → caller CLOSES connection
+ *     ← cagedText → caller forwards to AI server
  */
 class CageBridge {
 
@@ -41,7 +37,6 @@ class CageBridge {
         private const val CAGE_TIMEOUT_MS = 5000L
     }
 
-    // Injected by CageVpnModule after the React Native bridge is ready
     private var nativeModule: CageNativeModule? = null
 
     fun setNativeModule(module: CageNativeModule) {
@@ -51,44 +46,45 @@ class CageBridge {
     /**
      * Cages PII in an HTTP request body string.
      *
-     * Attempts to call the JS engine via [CageNativeModule].
-     * Falls back to the original body if the bridge is unavailable or times out.
-     *
-     * @param body The raw HTTP request body (JSON string expected for AI APIs).
-     * @return The body with PII replaced by [CAGED_*] placeholders.
+     * @param body The raw HTTP request body.
+     * @return Caged body string on success, or **null** on any failure.
+     *         The caller MUST treat null as "close connection, do not forward".
      */
-    fun cageRequestBody(body: String): String {
+    fun cageRequestBody(body: String): String? {
         if (body.isBlank()) return body
 
-        // Only process JSON bodies (all major AI APIs use JSON)
+        // Skip non-JSON bodies — AI APIs always use JSON.
+        // If the body is not JSON, we cannot safely cage it, so we block it.
         if (!body.trimStart().startsWith('{') && !body.trimStart().startsWith('[')) {
-            Log.d(TAG, "Non-JSON body — skipping cage (${body.length} bytes)")
-            return body
+            Log.w(TAG, "Non-JSON body (${body.length} bytes) — blocking (cannot cage safely)")
+            return null
+        }
+
+        val module = nativeModule
+        if (module == null) {
+            Log.w(TAG, "JS bridge not ready — blocking request (fail-closed)")
+            return null
         }
 
         return try {
-            val module = nativeModule
-            if (module == null) {
-                Log.w(TAG, "JS bridge not ready — forwarding body uncaged")
-                return body
+            val result = module.cageTextSync(body, CAGE_TIMEOUT_MS)
+            if (result == null) {
+                Log.w(TAG, "cageTextSync returned null — blocking request (fail-closed)")
             }
-            module.cageTextSync(body, CAGE_TIMEOUT_MS) ?: body
+            result  // null propagates to caller → connection closed
         } catch (e: Exception) {
-            Log.e(TAG, "Cage failed: ${e.message} — forwarding body uncaged")
-            body
+            Log.e(TAG, "cageRequestBody exception: ${e.message} — blocking request (fail-closed)")
+            null
         }
     }
 
     /**
-     * Extracts the "messages" array from an OpenAI-style JSON body,
-     * cages each message content, and returns the modified JSON.
+     * Cages the "messages" array content of an OpenAI-style JSON body.
+     * Returns null on any failure (fail-closed — same contract as cageRequestBody).
      *
-     * OpenAI format:
-     *   { "model": "gpt-4", "messages": [{ "role": "user", "content": "..." }] }
-     *
-     * This avoids caging the entire JSON (which would corrupt field names).
+     * OpenAI format: { "model": "gpt-4", "messages": [{ "role": "user", "content": "..." }] }
      */
-    fun cageOpenAiMessages(body: String): String {
+    fun cageOpenAiMessages(body: String): String? {
         return try {
             val json = JSONObject(body)
             val messages = json.optJSONArray("messages") ?: return cageRequestBody(body)
@@ -97,15 +93,15 @@ class CageBridge {
                 val msg = messages.getJSONObject(i)
                 val content = msg.optString("content", "")
                 if (content.isNotEmpty()) {
-                    val caged = cageRequestBody(content)
+                    val caged = cageRequestBody(content) ?: return null  // fail-closed
                     msg.put("content", caged)
                 }
             }
             json.put("messages", messages)
             json.toString()
         } catch (e: Exception) {
-            Log.w(TAG, "OpenAI message parsing failed: ${e.message}")
-            cageRequestBody(body)  // fall back to full-body cage
+            Log.w(TAG, "OpenAI message parsing failed: ${e.message} — blocking (fail-closed)")
+            null
         }
     }
 }

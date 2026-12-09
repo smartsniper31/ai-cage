@@ -31,6 +31,8 @@ import {
   Switch,
   ActivityIndicator,
   RefreshControl,
+  NativeEventEmitter,
+  NativeModules,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
@@ -40,6 +42,14 @@ import { mobileCheckLicense, mobileGetAuditSummary, AI_ENDPOINT_COUNT } from '..
 import type { LicenseInfo } from '../lib/mobileCage';
 
 type Props = NativeStackScreenProps<RootStackParamList, 'Home'>;
+
+/** Four distinct protection states — never collapsed into a single boolean */
+type ProtectionStatus =
+  | 'off'            // VPN inactive
+  | 'active'         // VPN active, no AI traffic seen yet
+  | 'protecting'     // VPN active, last request was caged successfully
+  | 'blocked'        // VPN active, cleaning engine unavailable — requests blocked
+  | 'error';         // VPN initialization error
 
 interface AuditStats {
   monthlyCageCount: number;
@@ -57,10 +67,44 @@ export function HomeScreen({ navigation }: Props) {
     stopVpn,
   } = useVpn();
 
-  const [licenseInfo, setLicenseInfo]   = useState<LicenseInfo | null>(null);
-  const [stats, setStats]               = useState<AuditStats>({ monthlyCageCount: 0, totalCageCount: 0 });
-  const [refreshing, setRefreshing]     = useState(false);
-  const [toggling, setToggling]         = useState(false);
+  const [licenseInfo, setLicenseInfo]       = useState<LicenseInfo | null>(null);
+  const [stats, setStats]                   = useState<AuditStats>({ monthlyCageCount: 0, totalCageCount: 0 });
+  const [refreshing, setRefreshing]         = useState(false);
+  const [toggling, setToggling]             = useState(false);
+  const [protectionStatus, setProtectionStatus] = useState<ProtectionStatus>('off');
+
+  // ── Sync protection status with VPN state ────────────────────────────────
+  useEffect(() => {
+    if (!vpnActive) {
+      setProtectionStatus(vpnError ? 'error' : 'off');
+    } else if (protectionStatus === 'off' || protectionStatus === 'error') {
+      // VPN just activated — waiting for first traffic
+      setProtectionStatus('active');
+    }
+  }, [vpnActive, vpnError]);
+
+  // ── Listen for VpnBridgeUnavailable (caging failed → requests blocked) ───
+  useEffect(() => {
+    const nativeInternal = NativeModules.CageNativeInternal;
+    if (!nativeInternal) return;
+
+    const emitter = new NativeEventEmitter(nativeInternal);
+    const sub = emitter.addListener('VpnBridgeUnavailable', () => {
+      if (vpnActive) setProtectionStatus('blocked');
+    });
+    return () => sub.remove();
+  }, [vpnActive]);
+
+  // ── Listen for successful cage events (future: CageEvent from CageBridge) ─
+  useEffect(() => {
+    const nativeInternal = NativeModules.CageNativeInternal;
+    if (!nativeInternal) return;
+    const emitter = new NativeEventEmitter(nativeInternal);
+    const sub = emitter.addListener('CageEvent', () => {
+      if (vpnActive) setProtectionStatus('protecting');
+    });
+    return () => sub.remove();
+  }, [vpnActive]);
 
   // ── Load stats + license on mount ────────────────────────────────────────
 
@@ -94,14 +138,16 @@ export function HomeScreen({ navigation }: Props) {
     setToggling(true);
     try {
       if (value) {
-        // Need consent before starting
         if (consentState !== 'granted') {
-          const granted = await requestConsent();
-          if (!granted) return;
+          const result = await requestConsent();
+          // Fix: ConsentResult is a string ('granted'|'declined'|'blocked')
+          // Previously used `if (!granted)` which treated 'declined' as truthy
+          if (result !== 'granted') return;
         }
         await startVpn();
       } else {
         await stopVpn();
+        setProtectionStatus('off');
       }
     } finally {
       setToggling(false);
@@ -110,9 +156,17 @@ export function HomeScreen({ navigation }: Props) {
 
   // ── Derived display values ────────────────────────────────────────────────
 
-  const isProtected  = vpnActive;
-  const statusLabel  = isProtected ? 'Protected' : 'Off';
-  const statusColor  = isProtected ? C.success : C.textMuted;
+  const statusConfig: Record<ProtectionStatus, {
+    icon: string; label: string; desc: string; color: string; cardActive: boolean;
+  }> = {
+    off:        { icon: '⭕', label: 'Off',              desc: 'Enable protection to cage your PII',                       color: C.textMuted, cardActive: false },
+    active:     { icon: '🔵', label: 'Active',           desc: 'VPN active — waiting for AI traffic',                      color: C.accentLight, cardActive: true },
+    protecting: { icon: '🛡️', label: 'Protecting',       desc: 'AI prompts are being cleaned on-device',                  color: C.success,   cardActive: true },
+    blocked:    { icon: '⛔', label: 'Engine Inactive',   desc: 'VPN active — cleaning unavailable, requests are blocked',  color: C.warning,   cardActive: true },
+    error:      { icon: '⚠️', label: 'Error',             desc: 'VPN could not start — check permissions',                 color: C.error,     cardActive: false },
+  };
+
+  const { icon, label, desc, color, cardActive } = statusConfig[protectionStatus];
   const isFreeTier   = !licenseInfo || licenseInfo.tier === 'FREE';
   const limitReached = licenseInfo?.limitReached ?? false;
 
@@ -142,17 +196,28 @@ export function HomeScreen({ navigation }: Props) {
         </View>
 
         {/* Big VPN toggle card */}
-        <View style={[styles.vpnCard, isProtected && styles.vpnCardActive]}>
+        <View style={[styles.vpnCard, cardActive && styles.vpnCardActive]}>
           <View style={styles.vpnCardInner}>
-            <Text style={styles.vpnStatusIcon}>{isProtected ? '🛡️' : '⚠️'}</Text>
-            <Text style={[styles.vpnStatusLabel, { color: statusColor }]}>
-              {statusLabel}
+            <Text style={styles.vpnStatusIcon}>{icon}</Text>
+            <Text style={[styles.vpnStatusLabel, { color }]}>
+              {label}
             </Text>
-            <Text style={styles.vpnStatusDesc}>
-              {isProtected
-                ? 'Your AI prompts are being protected'
-                : 'Enable protection to cage your PII'}
-            </Text>
+            <Text style={styles.vpnStatusDesc}>{desc}</Text>
+            {protectionStatus === 'blocked' && (
+              <View style={styles.blockedWarning}>
+                <Text style={styles.blockedWarningText}>
+                  Requests to AI services are blocked until the cleaning engine resumes.
+                  Bring the app to the foreground to restore protection.
+                </Text>
+              </View>
+            )}
+            {protectionStatus === 'active' && (
+              <View style={styles.coverageNote}>
+                <Text style={styles.coverageNoteText}>
+                  ⚠️ Coverage limited to HTTPS via browser. Native AI apps (Android 7+) may not be intercepted.
+                </Text>
+              </View>
+            )}
           </View>
 
           <View style={styles.toggleRow}>
@@ -223,7 +288,7 @@ export function HomeScreen({ navigation }: Props) {
               <Text style={styles.serviceGroupLabel}>{group.category}</Text>
               {group.items.map((item) => (
                 <View key={item} style={styles.serviceRow}>
-                  <View style={[styles.serviceDot, isProtected && styles.serviceDotActive]} />
+                  <View style={[styles.serviceDot, cardActive && styles.serviceDotActive]} />
                   <Text style={styles.serviceText}>{item}</Text>
                 </View>
               ))}
@@ -357,4 +422,32 @@ const styles = StyleSheet.create({
     borderStyle: 'dashed',
   },
   certReminderText:     { fontSize: 13, color: C.textMuted, textAlign: 'center' },
+  blockedWarning: {
+    backgroundColor: '#2d1a00',
+    borderRadius: 10,
+    padding: 12,
+    marginTop: 10,
+    borderWidth: 1,
+    borderColor: C.warning,
+  },
+  blockedWarningText: {
+    fontSize: 12,
+    color: C.warning,
+    textAlign: 'center',
+    lineHeight: 18,
+  },
+  coverageNote: {
+    backgroundColor: '#1a1a00',
+    borderRadius: 10,
+    padding: 10,
+    marginTop: 10,
+    borderWidth: 1,
+    borderColor: '#555500',
+  },
+  coverageNoteText: {
+    fontSize: 11,
+    color: '#aaa860',
+    textAlign: 'center',
+    lineHeight: 16,
+  },
 });
