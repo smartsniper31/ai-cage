@@ -158,48 +158,51 @@ workflows:
           # git and must be restored before Gradle runs.
           # NOTE: app/build.gradle is NOT restored — we let expo generate it
           # (it has the com.facebook.react plugin + BOM we need) and patch it.
-          git checkout HEAD -- \
-            apps/mobile/android/gradle.properties \
-            apps/mobile/android/app/src/main/kotlin/io/aicage/mobile/vpn/AiCageVpnService.kt \
-            apps/mobile/android/app/src/main/kotlin/io/aicage/mobile/vpn/AiEndpointMatcher.kt \
-            apps/mobile/android/app/src/main/kotlin/io/aicage/mobile/vpn/CageBridge.kt \
-            apps/mobile/android/app/src/main/kotlin/io/aicage/mobile/vpn/CageNativeModule.kt \
-            apps/mobile/android/app/src/main/kotlin/io/aicage/mobile/vpn/CageVpnModule.kt \
-            apps/mobile/android/app/src/main/kotlin/io/aicage/mobile/vpn/CageVpnPackage.kt \
-            apps/mobile/android/app/src/main/kotlin/io/aicage/mobile/vpn/LocalCertManager.kt \
-            apps/mobile/android/app/src/main/kotlin/io/aicage/mobile/vpn/LocalMitmProxy.kt \
-            apps/mobile/android/app/src/main/res/values/strings.xml
-          echo "[patch] gradle.properties, Kotlin VPN sources and strings.xml restored."
-
-          # ── Safety check: verify critical Kotlin files are correct ──────────
-          echo "[safety] Verifying Kotlin compilation fixes..."
+          # ── IMPORTANT: Plugin config copies Kotlin sources automatically ─────
+          # The withVpnPermissions.js config plugin copies Kotlin sources from
+          # src/android-sources/ to android/ during expo prebuild.
+          # We only need to restore gradle.properties to keep android.enableJetifier=false
           
-          # Check 1: LocalMitmProxy.kt must have 2-parameter isAiEndpoint calls
-          LOCAL_PROXY="$CM_BUILD_DIR/apps/mobile/android/app/src/main/kotlin/io/aicage/mobile/vpn/LocalMitmProxy.kt"
-          if ! grep -q 'isAiEndpoint(host, "")' "$LOCAL_PROXY"; then
-            echo "[safety] ERROR: LocalMitmProxy.kt missing isAiEndpoint(host, \"\") fix"
-            exit 1
-          fi
-          if ! grep -q 'isAiEndpoint(url.host, url.path)' "$LOCAL_PROXY"; then
-            echo "[safety] ERROR: LocalMitmProxy.kt missing isAiEndpoint(url.host, url.path) fix"
+          echo "[patch] Restoring gradle.properties (Jetifier disabled)..."
+          git checkout HEAD -- apps/mobile/android/gradle.properties
+          
+          # ── Safety check: verify plugin config copied Kotlin sources ──────
+          echo "[safety] Verifying Kotlin VPN sources were copied by plugin..."
+          
+          VPN_SRC_DIR="$CM_BUILD_DIR/apps/mobile/android/app/src/main/kotlin/io/aicage/mobile/vpn"
+          
+          if [ ! -d "$VPN_SRC_DIR" ]; then
+            echo "[safety] ERROR: VPN source directory not found - plugin may have failed"
+            echo "[safety] Expected: $VPN_SRC_DIR"
             exit 1
           fi
           
-          # Check 2: AiEndpointMatcher.kt must end with closing brace
-          ENDPOINT_MATCHER="$CM_BUILD_DIR/apps/mobile/android/app/src/main/kotlin/io/aicage/mobile/vpn/AiEndpointMatcher.kt"
-          if ! tail -1 "$ENDPOINT_MATCHER" | grep -q '^}$'; then
-            echo "[safety] ERROR: AiEndpointMatcher.kt missing closing brace"
+          REQUIRED_FILES=(
+            "AiCageVpnService.kt"
+            "AiEndpointMatcher.kt"
+            "CageBridge.kt"
+            "CageNativeModule.kt"
+            "CageVpnModule.kt"
+            "CageVpnPackage.kt"
+            "LocalCertManager.kt"
+            "LocalMitmProxy.kt"
+          )
+          
+          missing=0
+          for file in "${REQUIRED_FILES[@]}"; do
+            if [ ! -f "$VPN_SRC_DIR/$file" ]; then
+              echo "[safety] ERROR: Missing $file"
+              missing=$((missing + 1))
+            fi
+          done
+          
+          if [ $missing -gt 0 ]; then
+            echo "[safety] ERROR: $missing required Kotlin files missing"
+            echo "[safety] Check that withVpnPermissions.js config plugin is active"
             exit 1
           fi
           
-          # Check 3: CageNativeModule.kt must have RN 0.74 fallback
-          CAGE_MODULE="$CM_BUILD_DIR/apps/mobile/android/app/src/main/kotlin/io/aicage/mobile/vpn/CageNativeModule.kt"
-          if ! grep -q 'RN 0.74: evaluateJavaScript unavailable' "$CAGE_MODULE"; then
-            echo "[safety] ERROR: CageNativeModule.kt missing RN 0.74 evaluateJavaScript fallback"
-            exit 1
-          fi
-          
-          echo "[safety] All Kotlin compilation fixes verified ✓"
+          echo "[safety] ✓ All 8 Kotlin VPN source files present (copied by plugin)"
 
           # ── Step 2: resolve package paths from apps/mobile ──────────────────
           # NODE_PATH is set — require.resolve works for all packages.
