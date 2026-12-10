@@ -1,0 +1,59 @@
+{
+  "expo": {
+    "name": "AI CAGE Mobile (Codemagic Exclusive)",
+    "slug": "ai-cage-mobile-codemagic",
+    "version": "1.0.0",
+    "orientation": "portrait",
+    "icon": "./assets/icon.png",
+    "userInterfaceStyle": "light",
+    "splash": {
+      "image": "./assets/splash.png",
+      "resizeMode": "contain",
+      "backgroundColor": "#ffffff"
+    },
+    "assetBundlePatterns": [
+      "**/*"
+    ],
+    "ios": {
+      "supportsTablet": true,
+      "bundleIdentifier": "io.aicage.mobile.codemagic"
+    },
+    "android": {
+      "adaptiveIcon": {
+        "foregroundImage": "./assets/adaptive-icon.png",
+        "backgroundColor": "#ffffff"
+      },
+      "package": "io.aicage.mobile.codemagic",
+      "permissions": [
+        "android.permission.INTERNET",
+        "android.permission.ACCESS_NETWORK_STATE",
+        "android.permission.FOREGROUND_SERVICE",
+        "android.permission.POST_NOTIFICATIONS"
+      ]
+    },
+    "web": {
+      "favicon": "./assets/favicon.png"
+    },
+    "plugins": [
+      [
+        "./withVpnPermissions.js",
+        {
+          "minSdkVersion": 26
+        }
+      ]
+    ],
+    "extra": {
+      "eas": {
+        "projectId": null,
+        "disabled": true,
+        "blockMessage": "🚫 EAS builds disabled on Codemagic exclusive branch",
+        "reason": "This branch is exclusively configured for Codemagic builds. Use main/master branch for EAS builds."
+      },
+      "codemagic": {
+        "exclusive": true,
+        "branch": "fix/codemagic-release-build",
+        "workflow": "internal-release-apk"
+      }
+    }
+  }
+}
