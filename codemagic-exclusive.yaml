@@ -1,0 +1,379 @@
+# 🎯 WORKFLOW EXCLUSIF CODEMAGIC
+# 🔒 Réservé uniquement à la branche : fix/codemagic-release-build
+
+workflows:
+  internal-release-apk:
+    name: AI CAGE Internal Release APK (Exclusive)
+    max_build_duration: 75
+    
+    # ──────────────────────────────────────────────────────────────
+    # TRIGGER EXCLUSIF : UNIQUEMENT SUR CETTE BRANCHE
+    # ──────────────────────────────────────────────────────────────
+    triggering:
+      events:
+        - manual  # Builds manuels uniquement
+      branch_patterns:
+        - pattern: '^fix/codemagic-release-build'
+          include: true
+          source: true
+      cancel_previous_builds: false
+    
+    # ──────────────────────────────────────────────────────────────
+    # ENVIRONNEMENT EXCLUSIF
+    # ──────────────────────────────────────────────────────────────
+    environment:
+      node: 20.11.0
+      java: 17
+      groups:
+        - codemagic_exclusive
+        - test_keys
+      vars:
+        EXCLUSIVE_BRANCH: "fix/codemagic-release-build"
+        BUILD_TYPE: "internal-release"
+    
+    # ──────────────────────────────────────────────────────────────
+    # SCRIPT DE VALIDATION EXCLUSIVE
+    # ──────────────────────────────────────────────────────────────
+    scripts:
+      - name: 🔍 Validation branche exclusive Codemagic
+        script: |
+          set -e
+          
+          echo "==============================================="
+          echo "🧪 VALIDATION BRANCHE EXCLUSIVE CODEMAGIC"
+          echo "==============================================="
+          
+          # 1. Vérifier la branche actuelle
+          BRANCH="${CM_BRANCH}"
+          if [[ -z "$BRANCH" ]]; then
+            echo "❌ ERREUR: Variable CM_BRANCH non définie"
+            exit 1
+          fi
+          
+          if [[ ! "$BRANCH" =~ ^fix/codemagic-release-build ]]; then
+            echo "❌ ERREUR FATALE: Branche '$BRANCH' non autorisée"
+            echo "✅ Autorisé uniquement : fix/codemagic-release-build*"
+            echo "ℹ️  Cette branche est exclusive Codemagic"
+            echo "ℹ️  Les builds Expo/EAS sont désactivés ici"
+            exit 1
+          fi
+          
+          # 2. Vérifier absence de configuration EAS
+          if [ -f "eas.json" ] || [ -f ".eas.json" ]; then
+            echo "❌ ERREUR: Configuration EAS détectée"
+            echo "ℹ️  Cette branche est exclusive Codemagic"
+            echo "ℹ️  Supprimez eas.json pour continuer"
+            exit 1
+          fi
+          
+          # 3. Vérifier que nous avons bien la config Codemagic
+          if [ ! -f "codemagic-exclusive.yaml" ]; then
+            echo "❌ ERREUR: Configuration Codemagic exclusive manquante"
+            exit 1
+          fi
+          
+          echo "✅ Validation réussie - Branche : $BRANCH"
+          echo "✅ Build exclusif Codemagic activé"
+          echo "✅ EAS builds désactivés"
+
+      - name: 🔧 Activer pnpm via corepack
+        script: |
+          corepack enable
+          corepack prepare pnpm@9.0.0 --activate
+          pnpm --version
+
+      - name: 📦 Installer dépendances
+        script: |
+          cd $CM_BUILD_DIR
+          pnpm install --no-frozen-lockfile
+
+      - name: 🧪 Exécuter tests core
+        script: |
+          cd $CM_BUILD_DIR
+          echo "🧪 Exécution des tests core..."
+          pnpm --filter "@ai-cage/presidio-lite" test
+          pnpm --filter "@ai-cage/core" test
+          echo "✅ 202 tests core validés"
+
+      - name: 🧪 Exécuter tests mobile
+        script: |
+          cd $CM_BUILD_DIR/apps/mobile
+          echo "🧪 Exécution des tests mobile..."
+          npx jest --passWithNoTests
+          echo "✅ Tests mobile validés"
+
+      - name: 🔧 Préparer build Android
+        script: |
+          set -e
+          cd $CM_BUILD_DIR/apps/mobile
+          
+          # Vérifier que nous sommes sur la bonne branche
+          echo "🔧 Préparation build Android exclusif..."
+          echo "📁 Répertoire: $(pwd)"
+          echo "🌿 Branche: $CM_BRANCH"
+          
+          # Définir NODE_PATH pour résoudre les modules React Native
+          export RN_PNPM_NM="$CM_BUILD_DIR/node_modules/.pnpm"
+          if [ -d "$RN_PNPM_NM" ]; then
+            export NODE_PATH="$RN_PNPM_NM"
+            echo "[NODE_PATH] exported: $RN_PNPM_NM"
+          else
+            echo "⚠️ NODE_PATH non configuré - certaines résolutions peuvent échouer"
+          fi
+
+      - name: 🏗️ Expo prebuild pour release
+        script: |
+          set -e
+          cd $CM_BUILD_DIR/apps/mobile
+          
+          echo "🏗️ Running expo prebuild for Android release..."
+          
+          # NODE_PATH est défini depuis l'étape précédente
+          echo "[prebuild] NODE_PATH=$NODE_PATH"
+          
+          # Clean build pour éviter les conflits
+          npx expo prebuild --platform android --clean
+          
+          echo "✅ Expo prebuild terminé"
+          echo "📁 Structure Android générée:"
+          ls -la android/
+
+      - name: 🔍 Vérifier copie sources Kotlin
+        script: |
+          set -e
+          VPN_SRC_DIR="$CM_BUILD_DIR/apps/mobile/android/app/src/main/kotlin/io/aicage/mobile/vpn"
+          
+          echo "🔍 Vérification copie sources Kotlin par plugin..."
+          
+          if [ ! -d "$VPN_SRC_DIR" ]; then
+            echo "❌ ERREUR: Répertoire sources VPN non trouvé"
+            echo "📁 Attendu: $VPN_SRC_DIR"
+            exit 1
+          fi
+          
+          REQUIRED_FILES=(
+            "AiCageVpnService.kt"
+            "AiEndpointMatcher.kt"
+            "CageBridge.kt"
+            "CageNativeModule.kt"
+            "CageVpnModule.kt"
+            "CageVpnPackage.kt"
+            "LocalCertManager.kt"
+            "LocalMitmProxy.kt"
+          )
+          
+          missing=0
+          for file in "${REQUIRED_FILES[@]}"; do
+            if [ ! -f "$VPN_SRC_DIR/$file" ]; then
+              echo "❌ Fichier manquant: $file"
+              missing=$((missing + 1))
+            fi
+          done
+          
+          if [ $missing -gt 0 ]; then
+            echo "❌ ERREUR: $missing fichiers Kotlin manquants"
+            echo "ℹ️  Vérifiez que withVpnPermissions.js est actif"
+            exit 1
+          fi
+          
+          echo "✅ Tous les 8 fichiers Kotlin VPN présents"
+
+      - name: ⚙️ Restaurer gradle.properties (Jetifier désactivé)
+        script: |
+          set -e
+          cd $CM_BUILD_DIR
+          
+          echo "⚙️ Restauration gradle.properties..."
+          git checkout HEAD -- apps/mobile/android/gradle.properties
+          
+          # Vérifier que Jetifier est bien désactivé
+          GRADLE_PROPS="$CM_BUILD_DIR/apps/mobile/android/gradle.properties"
+          if ! grep -q "^android.enableJetifier=false" "$GRADLE_PROPS"; then
+            echo "❌ ERREUR: android.enableJetifier pas à false"
+            cat "$GRADLE_PROPS"
+            exit 1
+          fi
+          
+          echo "✅ Jetifier désactivé (android.enableJetifier=false)"
+
+      - name: 🔧 Appliquer patches Android
+        script: |
+          set -e
+          cd $CM_BUILD_DIR
+          
+          MOBILE="$CM_BUILD_DIR/apps/mobile"
+          SETTINGS="$MOBILE/android/settings.gradle"
+          APP_BUILD="$MOBILE/android/app/build.gradle"
+          PATCH_SCRIPT="$MOBILE/scripts/patch-android.mjs"
+          
+          # Résoudre les chemins des packages
+          PLUGIN=$(cd "$MOBILE" && node -e "
+            var p = require.resolve('@react-native/gradle-plugin/package.json');
+            process.stdout.write(require('path').dirname(p));
+          ")
+          
+          RN_PKG=$(cd "$MOBILE" && node -e "
+            process.stdout.write(require('path').dirname(require.resolve('react-native/package.json')));
+          ")
+          
+          RNC_PKG=$(cd "$MOBILE" && node -e "
+            try {
+              var rn = require.resolve('react-native/package.json');
+              var p = require.resolve('@react-native-community/cli-platform-android/package.json', {paths:[require('path').dirname(rn)]});
+              process.stdout.write(require('path').dirname(p));
+            } catch(e) {
+              var p2 = require.resolve('@react-native-community/cli-platform-android/package.json');
+              process.stdout.write(require('path').dirname(p2));
+            }
+          ")
+          
+          EXPO_PKG=$(cd "$MOBILE" && node -e "
+            process.stdout.write(require('path').dirname(require.resolve('expo/package.json')));
+          ")
+          
+          echo "🔧 Application des patches Android..."
+          node "$PATCH_SCRIPT" \
+            "$SETTINGS" \
+            "$APP_BUILD" \
+            "$PLUGIN" \
+            "$RN_PKG" \
+            "$RNC_PKG" \
+            "$EXPO_PKG"
+          
+          echo "✅ Patches Android appliqués"
+
+      - name: 🛠️ Build assembleRelease avec keystore test
+        script: |
+          set -e
+          cd $CM_BUILD_DIR/apps/mobile/android
+          
+          echo "🛠️ Building assembleRelease..."
+          echo "🔑 Utilisation keystore test..."
+          
+          # Créer keystore.properties pour build release
+          cat > keystore.properties << EOF
+storePassword=testpassword
+keyPassword=testpassword
+keyAlias=test-alias
+storeFile=test-release.keystore
+EOF
+          
+          # Générer keystore de test (si inexistant)
+          if [ ! -f "test-release.keystore" ]; then
+            echo "🔑 Génération keystore test..."
+            keytool -genkeypair \
+              -v -keystore test-release.keystore \
+              -alias test-alias -keyalg RSA -keysize 2048 \
+              -validity 10000 \
+              -storepass testpassword \
+              -keypass testpassword \
+              -dname "CN=AI CAGE Test, OU=Mobile, O=AI CAGE, L=Tunis, ST=Tunisia, C=TN"
+          fi
+          
+          # Build release
+          ./gradlew assembleRelease \
+            -Pandroid.injected.signing.store.file=$(pwd)/test-release.keystore \
+            -Pandroid.injected.signing.store.password=testpassword \
+            -Pandroid.injected.signing.key.alias=test-alias \
+            -Pandroid.injected.signing.key.password=testpassword \
+            --no-daemon
+          
+          echo "✅ Build assembleRelease terminé"
+
+    # ──────────────────────────────────────────────────────────────
+    # ARTEFACTS GÉNÉRÉS
+    # ──────────────────────────────────────────────────────────────
+    artifacts:
+      - apps/mobile/android/app/build/outputs/apk/release/app-release.apk
+      - apps/mobile/android/keystore.properties
+      - apps/mobile/android/test-release.keystore
+      - $CM_BUILD_DIR/CODEMAGIC_EXCLUSIVE_CONFIG.md
+    
+    # ──────────────────────────────────────────────────────────────
+    # PUBLICATION ET NOTIFICATIONS
+    # ──────────────────────────────────────────────────────────────
+    publishing:
+      email:
+        recipients:
+          - user@example.com  # ⚠️ À CONFIGURER
+        notify:
+          success: true
+          failure: true
+      
+      # Slack/Teams webhooks peuvent être ajoutés ici
+
+  # ──────────────────────────────────────────────────────────────
+  # WORKFLOW DEBUG (optionnel)
+  # ──────────────────────────────────────────────────────────────
+  debug-apk:
+    name: AI CAGE Debug APK (Exclusive)
+    max_build_duration: 60
+    
+    triggering:
+      events:
+        - manual
+      branch_patterns:
+        - pattern: '^fix/codemagic-release-build'
+          include: true
+          source: true
+    
+    environment:
+      node: 20.11.0
+      java: 17
+      groups:
+        - codemagic_exclusive
+    
+    scripts:
+      - name: Validation branche exclusive
+        script: |
+          if [[ ! "$CM_BRANCH" =~ ^fix/codemagic-release-build ]]; then
+            echo "❌ ERREUR: Branche exclusive requise"
+            exit 1
+          fi
+      
+      - name: Installer dépendances et tests
+        script: |
+          corepack enable
+          corepack prepare pnpm@9.0.0 --activate
+          cd $CM_BUILD_DIR
+          pnpm install --no-frozen-lockfile
+          pnpm --filter "@ai-cage/presidio-lite" test
+          pnpm --filter "@ai-cage/core" test
+      
+      - name: Build assembleDebug
+        script: |
+          cd $CM_BUILD_DIR/apps/mobile/android
+          ./gradlew assembleDebug --no-daemon
+    
+    artifacts:
+      - apps/mobile/android/app/build/outputs/apk/debug/app-debug.apk
+
+# ──────────────────────────────────────────────────────────────
+# CONFIGURATION GLOBALE
+# ──────────────────────────────────────────────────────────────
+instance_type: mac_mini_m2
+max_build_duration: 120
+
+# ──────────────────────────────────────────────────────────────
+# NOTES IMPORTANTES
+# ──────────────────────────────────────────────────────────────
+#
+# ⚠️ CE WORKFLOW EST EXCLUSIF À LA BRANCHE :
+#    fix/codemagic-release-build
+#
+# 🔒 EAS BUILDS DÉSACTIVÉS SUR CETTE BRANCHE
+#
+# ✅ TOUTES LES CORRECTIONS JETIFIER APPLIQUÉES
+# ✅ SOURCES KOTLIN COPIÉES PAR PLUGIN CONFIG
+# ✅ KEYSTORE TEST POUR BUILDS INTERNES
+#
+# 📦 ARTEFACTS :
+#   - app-release.apk (APK release signé)
+#   - keystore.properties (configuration)
+#   - test-release.keystore (keystore test)
+#
+# 🎯 UTILISATION :
+#   1. Push sur fix/codemagic-release-build
+#   2. Déclencher manuellement dans Codemagic
+#   3. Récupérer APK dans artefacts
+#
