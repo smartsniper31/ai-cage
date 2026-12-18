@@ -137,17 +137,16 @@ workflows:
           
           echo "[verify] ✓ MainApplication correctly configured"
 
-      - name: Verify Kotlin VPN sources copied
+      - name: Restore Kotlin VPN sources
         script: |
           set -e
-          VPN_SRC_DIR="$CM_BUILD_DIR/apps/mobile/android/app/src/main/kotlin/io/aicage/mobile/vpn"
-          
-          echo "[verify] Checking VPN source files..."
-          if [ ! -d "$VPN_SRC_DIR" ]; then
-            echo "[verify] ERROR: VPN source directory not found"
-            exit 1
-          fi
-          
+          SRC="$CM_BUILD_DIR/apps/mobile/src/android-sources/io/aicage/mobile/vpn"
+          DST="$CM_BUILD_DIR/apps/mobile/android/app/src/main/kotlin/io/aicage/mobile/vpn"
+
+          echo "[vpn] Copying Kotlin VPN sources from src/android-sources/ ..."
+          mkdir -p "$DST"
+          cp "$SRC/"*.kt "$DST/"
+
           REQUIRED_FILES=(
             "AiCageVpnService.kt"
             "AiEndpointMatcher.kt"
@@ -158,21 +157,23 @@ workflows:
             "LocalCertManager.kt"
             "LocalMitmProxy.kt"
           )
-          
+
           missing=0
           for file in "${REQUIRED_FILES[@]}"; do
-            if [ ! -f "$VPN_SRC_DIR/$file" ]; then
-              echo "[verify] ERROR: Missing $file"
+            if [ ! -f "$DST/$file" ]; then
+              echo "[vpn] ERROR: Missing $file"
               missing=$((missing + 1))
+            else
+              echo "[vpn] ✓ $file"
             fi
           done
-          
+
           if [ $missing -gt 0 ]; then
-            echo "[verify] ERROR: $missing required Kotlin files missing"
+            echo "[vpn] ERROR: $missing required Kotlin files missing after copy"
             exit 1
           fi
-          
-          echo "[verify] ✓ All 8 Kotlin VPN source files present"
+
+          echo "[vpn] ✓ All 8 Kotlin VPN source files restored"
 
       - name: Verify Jetifier disabled
         script: |
