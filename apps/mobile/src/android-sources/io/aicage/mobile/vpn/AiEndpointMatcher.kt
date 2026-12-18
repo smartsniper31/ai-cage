@@ -1,11 +1,11 @@
 // Copyright (c) 2026 Frikha, Tunisia. All rights reserved.
-// AI CAGE Mobile — AI Endpoint Matcher
+// AI CAGE Mobile -- AI Endpoint Matcher
 // Licensed under Business Source License 1.1
 
 package io.aicage.mobile.vpn
 
 /**
- * AiEndpointMatcher — Kotlin mirror of packages/core/src/shadowAiList.ts
+ * AiEndpointMatcher -- Kotlin mirror of packages/core/src/shadowAiList.ts
  *
  * This list MUST stay in sync with the TypeScript source.
  * When adding an endpoint to shadowAiList.ts, add it here too.
@@ -21,56 +21,56 @@ class AiEndpointMatcher {
      * Subdomain matching is handled by [isAiEndpoint].
      */
     private val exactHosts: Set<String> = setOf(
-        // ── OpenAI ──────────────────────────────────────────────
+        // -- OpenAI ----------------------------------------------
         "api.openai.com",
         "chat.openai.com",
         "chatgpt.com",
-        // ── Anthropic ───────────────────────────────────────────
+        // -- Anthropic -------------------------------------------
         "api.anthropic.com",
         "claude.ai",
-        // ── Google ──────────────────────────────────────────────
+        // -- Google ----------------------------------------------
         "generativelanguage.googleapis.com",
         "gemini.google.com",
         "us-central1-aiplatform.googleapis.com",
         "aiplatform.googleapis.com",
         "cloudaicompanion.googleapis.com",
         "vertexai.googleapis.com",
-        // ── Microsoft ───────────────────────────────────────────
+        // -- Microsoft -------------------------------------------
         "copilot.microsoft.com",
         "sydney.bing.com",
-        // ── Mistral ─────────────────────────────────────────────
+        // -- Mistral ---------------------------------------------
         "api.mistral.ai",
-        // ── Groq ────────────────────────────────────────────────
+        // -- Groq ------------------------------------------------
         "api.groq.com",
-        // ── Perplexity ──────────────────────────────────────────
+        // -- Perplexity ------------------------------------------
         "api.perplexity.ai",
         "www.perplexity.ai",
-        // ── DeepSeek ────────────────────────────────────────────
+        // -- DeepSeek --------------------------------------------
         "api.deepseek.com",
         "chat.deepseek.com",
-        // ── xAI / Grok ──────────────────────────────────────────
+        // -- xAI / Grok ------------------------------------------
         "api.x.ai",
         "grok.x.ai",
         "grok.com",
-        // ── Meta AI ─────────────────────────────────────────────
+        // -- Meta AI ---------------------------------------------
         "www.meta.ai",
         "meta.ai",
         "llama-api.meta.com",
         "api.llama-api.com",
-        // ── Cohere ──────────────────────────────────────────────
+        // -- Cohere ----------------------------------------------
         "api.cohere.ai",
-        // ── Together AI ─────────────────────────────────────────
+        // -- Together AI -----------------------------------------
         "api.together.xyz",
         "api.together.ai",
-        // ── Replicate ───────────────────────────────────────────
+        // -- Replicate -------------------------------------------
         "api.replicate.com",
-        // ── Dev tools ───────────────────────────────────────────
+        // -- Dev tools -------------------------------------------
         "copilot-proxy.githubusercontent.com",
         "api.githubcopilot.com",
         "api2.cursor.sh",
         "server.codeium.com",
         "api.tabnine.com",
-        // ── Infrastructure ──────────────────────────────────────
+        // -- Infrastructure --------------------------------------
         "api.smith.langchain.com",
         "eu.api.smith.langchain.com",
         "oai.hconeai.com",
@@ -79,12 +79,12 @@ class AiEndpointMatcher {
         "openrouter.ai",
         "api.openrouter.ai",
         "api-inference.huggingface.co",
-        // ── SaaS embedded AI ────────────────────────────────────
+        // -- SaaS embedded AI ------------------------------------
         "capi.grammarly.com",
         "extension-api.grammarly.com",
         "api.jasper.ai",
         "api.writesonic.com",
-        // ── Meeting / Transcription ──────────────────────────────
+        // -- Meeting / Transcription ------------------------------
         "otter.ai",
         "api.otter.ai",
         "fireflies.ai",
@@ -93,10 +93,10 @@ class AiEndpointMatcher {
         "api.read.ai",
         "tldv.io",
         "api.tldv.io",
-        // "fathom.video" intentionally absent — the bare domain serves
+        // "fathom.video" intentionally absent -- the bare domain serves
         // the marketing site. Only API traffic is intercepted:
-        //   • api.fathom.video  (exact match below — always intercepted)
-        //   • fathom.video/api/ (path-aware check in isAiEndpoint)
+        //   - api.fathom.video  (exact match below -- always intercepted)
+        //   - fathom.video/api/ (path-aware check in isAiEndpoint)
         "api.fathom.video",
     )
 
@@ -125,8 +125,8 @@ class AiEndpointMatcher {
      *   1. Exact hostname match in [exactHosts]
      *   2. Suffix hostname match against [suffixPatterns]
      *   3. Path-aware rules for domains that mix marketing and API traffic:
-     *        • fathom.video/api/* — intercepted (AI transcription API)
-     *        • fathom.video/*    — NOT intercepted (marketing site)
+     *        - fathom.video/api/* -- intercepted (AI transcription API)
+     *        - fathom.video/*    -- NOT intercepted (marketing site)
      *
      * @param hostname The request hostname, e.g. "fathom.video".
      * @param path     The request path, e.g. "/api/v1/meetings". Defaults to ""
@@ -135,21 +135,21 @@ class AiEndpointMatcher {
     fun isAiEndpoint(hostname: String, path: String = ""): Boolean {
         val h = hostname.lowercase().trimEnd('.')
 
-        // Check 1 — Exact hostname match
+        // Check 1 -- Exact hostname match
         if (h in exactHosts) return true
 
-        // Check 2 — Suffix match (dynamic subdomains, e.g. eu1.openai.azure.com)
+        // Check 2 -- Suffix match (dynamic subdomains, e.g. eu1.openai.azure.com)
         for (suffix in suffixPatterns) {
             if (h.endsWith(suffix) || h.contains(suffix)) return true
         }
 
-        // Check 3 — Path-aware rules for mixed-purpose domains
+        // Check 3 -- Path-aware rules for mixed-purpose domains
         //
         // fathom.video: the bare domain serves the marketing website.
         // Only requests to /api/ paths are AI transcription calls.
-        //   api.fathom.video → already matched by exactHosts above
-        //   fathom.video/api/... → intercepted here
-        //   fathom.video/ (marketing) → NOT intercepted
+        //   api.fathom.video -> already matched by exactHosts above
+        //   fathom.video/api/... -> intercepted here
+        //   fathom.video/ (marketing) -> NOT intercepted
         if (h == "fathom.video" && path.startsWith("/api/")) return true
 
         return false
