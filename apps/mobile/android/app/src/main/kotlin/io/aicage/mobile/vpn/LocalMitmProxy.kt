@@ -1,5 +1,5 @@
 // Copyright (c) 2026 Frikha, Tunisia. All rights reserved.
-// AI CAGE Mobile — Local MITM Proxy
+// AI CAGE Mobile -- Local MITM Proxy
 // Licensed under Business Source License 1.1
 
 package io.aicage.mobile.vpn
@@ -18,7 +18,7 @@ import java.util.concurrent.atomic.AtomicBoolean
 import javax.net.ssl.*
 
 /**
- * LocalMitmProxy — on-device HTTP/HTTPS proxy that intercepts traffic
+ * LocalMitmProxy -- on-device HTTP/HTTPS proxy that intercepts traffic
  * destined for known AI endpoints, cages PII, and forwards the sanitised
  * request to the real destination.
  *
@@ -29,13 +29,13 @@ import javax.net.ssl.*
  *     exported or transmitted.
  *   - PII replacement is performed in [CageBridge] via the JS engine.
  *   - Non-AI traffic is passed through unmodified (CONNECT tunnel, no MITM).
- *   - All connections are closed on error — no silent data leaks.
+ *   - All connections are closed on error -- no silent data leaks.
  *
  * THREADING:
  *   - Main accept loop runs on the calling thread (proxy thread from VpnService).
  *   - Each connection is handled on a thread from [threadPool] (max 32 threads).
  *
- * INTERCEPTED HOSTS (subset — full list in AiEndpointMatcher):
+ * INTERCEPTED HOSTS (subset -- full list in AiEndpointMatcher):
  *   api.openai.com, chat.openai.com, api.anthropic.com, claude.ai,
  *   generativelanguage.googleapis.com, api.mistral.ai, api.groq.com,
  *   api.perplexity.ai, api.deepseek.com, api.x.ai, grok.com, ...
@@ -63,7 +63,7 @@ class LocalMitmProxy(
         cageNativeModule?.let { nm -> it.setNativeModule(nm) }
     }
 
-    // ── Main accept loop ─────────────────────────────────────────────────────
+    // -- Main accept loop -----------------------------------------------------
 
     fun run() {
         Log.i(TAG, "Local MITM proxy starting on 127.0.0.1:$proxyPort")
@@ -75,7 +75,7 @@ class LocalMitmProxy(
                         val client = server.accept()
                         threadPool.submit { handleConnection(client) }
                     } catch (_: java.net.SocketTimeoutException) {
-                        // Normal — just loop and check running flag again
+                        // Normal -- just loop and check running flag again
                     }
                 }
             }
@@ -89,7 +89,7 @@ class LocalMitmProxy(
         }
     }
 
-    // ── Per-connection handler ────────────────────────────────────────────────
+    // -- Per-connection handler ------------------------------------------------
 
     private fun handleConnection(client: Socket) {
         client.soTimeout = READ_TIMEOUT_MS
@@ -151,7 +151,7 @@ class LocalMitmProxy(
     }
 
     /**
-     * Handles plain HTTP (rare — most AI APIs use HTTPS).
+     * Handles plain HTTP (rare -- most AI APIs use HTTPS).
      */
     private fun handlePlainHttp(
         requestLine: String,
@@ -167,7 +167,7 @@ class LocalMitmProxy(
         try {
             val url = URL(urlStr)
             if (!endpointMatcher.isAiEndpoint(url.host, url.path)) {
-                // Not an AI endpoint — 400 (plain HTTP to AI is unexpected, refuse)
+                // Not an AI endpoint -- 400 (plain HTTP to AI is unexpected, refuse)
                 output.write("HTTP/1.1 400 Bad Request\r\n\r\n".toByteArray())
                 return
             }
@@ -185,7 +185,7 @@ class LocalMitmProxy(
             val body = String(bodyChars)
             val cagedBody = cageBridge.cageRequestBody(body)
             if (cagedBody == null) {
-                Log.w(TAG, "handlePlainHttp: caging failed for ${url.host} — closing (fail-closed)")
+                Log.w(TAG, "handlePlainHttp: caging failed for ${url.host} -- closing (fail-closed)")
                 emitBridgeUnavailable()
                 output.write("HTTP/1.1 503 Service Unavailable\r\nContent-Length: 0\r\n\r\n".toByteArray())
                 return
@@ -201,7 +201,7 @@ class LocalMitmProxy(
      * MITM HTTPS: wrap the client socket in TLS using our CA cert,
      * read and cage the request body, forward to real server, return response.
      *
-     * We wrap the existing [client] socket directly — no new ServerSocket is opened.
+     * We wrap the existing [client] socket directly -- no new ServerSocket is opened.
      * The SSLContext is initialised with the per-host KeyManagers from [LocalCertManager],
      * which present a certificate for [host] signed by our on-device CA.
      */
@@ -209,7 +209,7 @@ class LocalMitmProxy(
         try {
             // Wrap the existing plain socket into a server-side SSLSocket.
             // SSLSocketFactory.createSocket(existingSocket, host, port, autoClose=true)
-            // upgrades the connection in-place — no new port is bound.
+            // upgrades the connection in-place -- no new port is bound.
             val clientSsl = SSLContext.getInstance("TLS").apply {
                 init(certManager.getKeyManagers(host), null, null)
             }.socketFactory.createSocket(
@@ -239,10 +239,10 @@ class LocalMitmProxy(
             sslInput.read(bodyChars)
             val rawBody = String(bodyChars)
 
-            // Cage PII — fail-closed: if null, close connection without forwarding
+            // Cage PII -- fail-closed: if null, close connection without forwarding
             val cagedBody = cageBridge.cageRequestBody(rawBody)
             if (cagedBody == null) {
-                Log.w(TAG, "mitmHttps: caging failed for $host — closing connection (fail-closed)")
+                Log.w(TAG, "mitmHttps: caging failed for $host -- closing connection (fail-closed)")
                 emitBridgeUnavailable()
                 clientSsl.close()
                 return

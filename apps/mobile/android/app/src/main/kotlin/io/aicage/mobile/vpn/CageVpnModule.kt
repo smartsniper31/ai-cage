@@ -1,5 +1,5 @@
 // Copyright (c) 2026 Frikha, Tunisia. All rights reserved.
-// AI CAGE Mobile — CageVpnModule (React Native NativeModule)
+// AI CAGE Mobile -- CageVpnModule (React Native NativeModule)
 // Licensed under Business Source License 1.1
 
 package io.aicage.mobile.vpn
@@ -18,20 +18,20 @@ import com.facebook.react.modules.core.DeviceEventManagerModule
 import java.io.File
 
 /**
- * CageVpnModule — React Native NativeModule that exposes VPN control
+ * CageVpnModule -- React Native NativeModule that exposes VPN control
  * and PII caging to the TypeScript layer.
  *
  * EXPOSED METHODS (callable from TypeScript via NativeModules.CageVpn):
- *   prepareVpn()          → Promise<boolean>  — requests Android VPN permission
- *   startVpn()            → Promise<void>     — starts the VPN service
- *   stopVpn()             → Promise<void>     — stops the VPN service
- *   getVpnStatus()        → Promise<boolean>  — returns current active state
- *   cageText(text)        → Promise<string>   — cages PII in a string (test helper)
- *   installCaCert()       → Promise<boolean|string> — writes .crt to Downloads, opens installer
+ *   prepareVpn()          -> Promise<boolean>  -- requests Android VPN permission
+ *   startVpn()            -> Promise<void>     -- starts the VPN service
+ *   stopVpn()             -> Promise<void>     -- stops the VPN service
+ *   getVpnStatus()        -> Promise<boolean>  -- returns current active state
+ *   cageText(text)        -> Promise<string>   -- cages PII in a string (test helper)
+ *   installCaCert()       -> Promise<boolean|string> -- writes .crt to Downloads, opens installer
  *
  * EVENTS emitted to JavaScript (via DeviceEventEmitter):
- *   'VpnStatusChanged'    — { active: boolean }
- *   'CageEvent'           — { caged: number, timestamp: number }
+ *   'VpnStatusChanged'    -- { active: boolean }
+ *   'CageEvent'           -- { caged: number, timestamp: number }
  *
  * CONSENT ENFORCEMENT:
  *   startVpn() will throw an error if prepareVpn() has not been called
@@ -47,7 +47,7 @@ class CageVpnModule(private val reactContext: ReactApplicationContext) :
         private const val CERT_INSTALL_REQUEST_CODE = 7778
         private const val PREF_CONSENT_GIVEN = "ai_cage_vpn_consent_v1"
 
-        // Thread-safe singleton — set when the RN module is constructed.
+        // Thread-safe singleton -- set when the RN module is constructed.
         // AiCageVpnService reads this to pass to LocalMitmProxy for PII caging.
         @Volatile
         var sharedCageNativeModule: CageNativeModule? = null
@@ -63,7 +63,7 @@ class CageVpnModule(private val reactContext: ReactApplicationContext) :
     }
     private val cageBridge = CageBridge().also { it.setNativeModule(cageNativeModule) }
 
-    // Status broadcast receiver — translates Android broadcast → RN event
+    // Status broadcast receiver -- translates Android broadcast -> RN event
     private val statusReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
             val active = intent.getBooleanExtra("active", false)
@@ -82,25 +82,25 @@ class CageVpnModule(private val reactContext: ReactApplicationContext) :
 
     override fun getName(): String = MODULE_NAME
 
-    // ── prepareVpn ───────────────────────────────────────────────────────────
+    // -- prepareVpn -----------------------------------------------------------
 
     /**
      * Requests Android's VPN permission dialog.
      * Must be called before startVpn().
      * Returns true if permission was already granted (no dialog shown).
-     * Returns false while the system dialog is shown — the result arrives
+     * Returns false while the system dialog is shown -- the result arrives
      * via onActivityResult() and resolves the promise.
      */
     @ReactMethod
     fun prepareVpn(promise: Promise) {
         val activity = currentActivity ?: run {
-            promise.reject("NO_ACTIVITY", "No active Android Activity — try reopening the app")
+            promise.reject("NO_ACTIVITY", "No active Android Activity -- try reopening the app")
             return
         }
 
         val intent = VpnService.prepare(activity)
         if (intent == null) {
-            // Permission already granted — no dialog needed
+            // Permission already granted -- no dialog needed
             consentGiven = true
             promise.resolve(true)
             return
@@ -121,18 +121,18 @@ class CageVpnModule(private val reactContext: ReactApplicationContext) :
                 override fun run() {
                     val pending = vpnPermissionPromise ?: return
                     vpnPermissionPromise = null
-                    Log.w(MODULE_NAME, "prepareVpn timed out — dialog may have been blocked by system")
+                    Log.w(MODULE_NAME, "prepareVpn timed out -- dialog may have been blocked by system")
                     // Resolve false with a special message so JS can distinguish
                     // "user declined" from "dialog never shown"
                     pending.reject("VPN_DIALOG_TIMEOUT",
                         "The Android VPN permission dialog did not appear. " +
-                        "Please go to Settings → Apps → AI CAGE → Permissions and enable VPN manually.")
+                        "Please go to Settings -> Apps -> AI CAGE -> Permissions and enable VPN manually.")
                 }
             }, 8000L)
         }
     }
 
-    // ── startVpn ─────────────────────────────────────────────────────────────
+    // -- startVpn -------------------------------------------------------------
 
     /**
      * Starts the AI CAGE VPN service.
@@ -159,7 +159,7 @@ class CageVpnModule(private val reactContext: ReactApplicationContext) :
         }
     }
 
-    // ── stopVpn ──────────────────────────────────────────────────────────────
+    // -- stopVpn --------------------------------------------------------------
 
     @ReactMethod
     fun stopVpn(promise: Promise) {
@@ -174,7 +174,7 @@ class CageVpnModule(private val reactContext: ReactApplicationContext) :
         }
     }
 
-    // ── getVpnStatus ─────────────────────────────────────────────────────────
+    // -- getVpnStatus ---------------------------------------------------------
 
     @ReactMethod
     fun getVpnStatus(promise: Promise) {
@@ -184,7 +184,7 @@ class CageVpnModule(private val reactContext: ReactApplicationContext) :
         promise.resolve(active)
     }
 
-    // ── cageText (test helper) ────────────────────────────────────────────────
+    // -- cageText (test helper) ------------------------------------------------
 
     @ReactMethod
     fun cageText(text: String, promise: Promise) {
@@ -196,32 +196,32 @@ class CageVpnModule(private val reactContext: ReactApplicationContext) :
         }
     }
 
-    // ── installCaCert ─────────────────────────────────────────────────────────
+    // -- installCaCert ---------------------------------------------------------
 
     /**
      * Writes the local CA certificate to Downloads and opens the Android cert installer.
      *
      * RETURN VALUES (Promise):
-     *   true            — KeyChain intent launched successfully (Android 14+)
-     *   "<absolute/path/ai-cage-ca.crt>" — no Activity available; JS must call
+     *   true            -- KeyChain intent launched successfully (Android 14+)
+     *   "<absolute/path/ai-cage-ca.crt>" -- no Activity available; JS must call
      *                     Linking.openSettings() and show the manual guide
      *
      * The .crt file is always written to getExternalFilesDir(DIRECTORY_DOWNLOADS)
      * regardless of the intent outcome, so the user can install it manually.
      *
      * ANDROID VERSION BEHAVIOUR:
-     *   Android 14+ — KeyChain.createInstallIntent() is the supported path
-     *   Android 11–13 — same intent, different system UI, works identically
-     *   Android < 11  — not targeted (minSdk = 26), covered by same intent
+     *   Android 14+ -- KeyChain.createInstallIntent() is the supported path
+     *   Android 11-13 -- same intent, different system UI, works identically
+     *   Android < 11  -- not targeted (minSdk = 26), covered by same intent
      */
     @ReactMethod
     fun installCaCert(promise: Promise) {
         try {
             val certDer = certManager.getCaCertDer()
 
-            // Step 1 — Write the .crt to external Downloads so the user can
-            // also install it manually from Settings → Security → Certificates.
-            // getExternalFilesDir() is app-scoped — no WRITE_EXTERNAL_STORAGE
+            // Step 1 -- Write the .crt to external Downloads so the user can
+            // also install it manually from Settings -> Security -> Certificates.
+            // getExternalFilesDir() is app-scoped -- no WRITE_EXTERNAL_STORAGE
             // permission needed. Readable by the cert installer via FileProvider.
             val downloadsDir = reactApplicationContext
                 .getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS)
@@ -230,21 +230,21 @@ class CageVpnModule(private val reactContext: ReactApplicationContext) :
             val certFile = File(downloadsDir, "ai-cage-ca.crt")
             certFile.writeBytes(certDer)
 
-            // Step 2 — Build the KeyChain install intent (Android 14+ canonical path;
+            // Step 2 -- Build the KeyChain install intent (Android 14+ canonical path;
             // also works on Android 7+ / API 26 which is our minSdk).
             val intent = KeyChain.createInstallIntent().apply {
                 putExtra(KeyChain.EXTRA_CERTIFICATE, certDer)
                 putExtra(KeyChain.EXTRA_NAME, "AI CAGE Local CA")
             }
 
-            // Step 3 — Launch intent if Activity is available, otherwise return
+            // Step 3 -- Launch intent if Activity is available, otherwise return
             // the file path so the JS layer can guide the user manually.
             val activity = currentActivity
             if (activity != null) {
                 activity.startActivityForResult(intent, CERT_INSTALL_REQUEST_CODE)
                 promise.resolve(true)
             } else {
-                // No Activity (app backgrounded). The .crt is on disk —
+                // No Activity (app backgrounded). The .crt is on disk --
                 // JS resolves with the path and calls Linking.openSettings().
                 promise.resolve(certFile.absolutePath)
             }
@@ -253,7 +253,7 @@ class CageVpnModule(private val reactContext: ReactApplicationContext) :
         }
     }
 
-    // ── ActivityEventListener ────────────────────────────────────────────────
+    // -- ActivityEventListener ------------------------------------------------
 
     override fun onActivityResult(
         activity: Activity,
@@ -263,7 +263,7 @@ class CageVpnModule(private val reactContext: ReactApplicationContext) :
     ) {
         if (requestCode != VPN_REQUEST_CODE) return
 
-        // Cancel the safety timeout — we got a real result
+        // Cancel the safety timeout -- we got a real result
         vpnPermissionTimer?.cancel()
         vpnPermissionTimer = null
 
@@ -281,7 +281,7 @@ class CageVpnModule(private val reactContext: ReactApplicationContext) :
 
     override fun onNewIntent(intent: Intent?) {}
 
-    // ── Event emitter ────────────────────────────────────────────────────────
+    // -- Event emitter --------------------------------------------------------
 
     private fun emitVpnStatusEvent(active: Boolean) {
         reactContext

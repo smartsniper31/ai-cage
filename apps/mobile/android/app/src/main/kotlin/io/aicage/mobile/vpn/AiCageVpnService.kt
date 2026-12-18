@@ -1,5 +1,5 @@
 // Copyright (c) 2026 Frikha, Tunisia. All rights reserved.
-// AI CAGE Mobile — Android VPN Service
+// AI CAGE Mobile -- Android VPN Service
 // Licensed under Business Source License 1.1
 
 package io.aicage.mobile.vpn
@@ -20,18 +20,18 @@ import java.nio.channels.DatagramChannel
 import java.util.concurrent.atomic.AtomicBoolean
 
 /**
- * AiCageVpnService — Local VPN that intercepts outbound traffic to AI endpoints.
+ * AiCageVpnService -- Local VPN that intercepts outbound traffic to AI endpoints.
  *
  * SECURITY CONTRACT:
  *   - Zero data sent to any external server. All processing is on-device.
- *   - VPN tunnel is 127.0.0.1 loopback only — traffic goes to local proxy.
+ *   - VPN tunnel is 127.0.0.1 loopback only -- traffic goes to local proxy.
  *   - Requires explicit user consent (VpnService.prepare()) before start.
  *   - User can revoke at any time via Android system settings.
  *
  * ARCHITECTURE:
- *   App → VpnService (tun0 interface) → LocalMitmProxy (127.0.0.1:8899)
- *       → PII engine (cageText) → AI endpoint (HTTPS, real dest)
- *       ← AI response → uncageText → App
+ *   App -> VpnService (tun0 interface) -> LocalMitmProxy (127.0.0.1:8899)
+ *       -> PII engine (cageText) -> AI endpoint (HTTPS, real dest)
+ *        AI response -> uncageText -> App
  *
  * HOW IT WORKS:
  *   1. We create a TUN interface and route all traffic through it.
@@ -61,7 +61,7 @@ class AiCageVpnService : VpnService() {
     private var vpnInterface: ParcelFileDescriptor? = null
     private var proxyThread: Thread? = null
 
-    // ── Lifecycle ────────────────────────────────────────────────────────────
+    // -- Lifecycle ------------------------------------------------------------
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         return when (intent?.action) {
@@ -79,7 +79,7 @@ class AiCageVpnService : VpnService() {
 
     override fun onRevoke() {
         // Android calls this when the user disables the VPN from system settings.
-        // We MUST honour this — no reconnection attempt without fresh user consent.
+        // We MUST honour this -- no reconnection attempt without fresh user consent.
         Log.i(TAG, "VPN revoked by user via system settings")
         stopVpn()
         super.onRevoke()
@@ -90,7 +90,7 @@ class AiCageVpnService : VpnService() {
         super.onDestroy()
     }
 
-    // ── Start / Stop ─────────────────────────────────────────────────────────
+    // -- Start / Stop ---------------------------------------------------------
 
     private fun startVpn() {
         if (running.getAndSet(true)) return
@@ -110,7 +110,7 @@ class AiCageVpnService : VpnService() {
 
         try {
             vpnInterface = builder.establish()
-                ?: throw IllegalStateException("VpnService.establish() returned null — permission not granted")
+                ?: throw IllegalStateException("VpnService.establish() returned null -- permission not granted")
         } catch (e: Exception) {
             Log.e(TAG, "Failed to establish VPN interface: ${e.message}")
             running.set(false)
@@ -129,7 +129,7 @@ class AiCageVpnService : VpnService() {
             ).run()
         }, "ai-cage-proxy").also { it.isDaemon = true; it.start() }
 
-        Log.i(TAG, "VPN interface established — proxy running on 127.0.0.1:$LOCAL_PROXY_PORT")
+        Log.i(TAG, "VPN interface established -- proxy running on 127.0.0.1:$LOCAL_PROXY_PORT")
         broadcastStatus(true)
     }
 
@@ -153,7 +153,7 @@ class AiCageVpnService : VpnService() {
         Log.i(TAG, "VPN stopped cleanly")
     }
 
-    // ── Status broadcast (consumed by React Native module) ──────────────────
+    // -- Status broadcast (consumed by React Native module) ------------------
 
     private fun broadcastStatus(active: Boolean) {
         // Persist so CageVpnModule.getVpnStatus() survives process recreation
@@ -165,7 +165,7 @@ class AiCageVpnService : VpnService() {
         sendBroadcast(intent)
     }
 
-    // ── Foreground notification ───────────────────────────────────────────────
+    // -- Foreground notification -----------------------------------------------
 
     private fun buildNotification(): Notification {
         val nm = getSystemService(NOTIFICATION_SERVICE) as NotificationManager
@@ -188,7 +188,7 @@ class AiCageVpnService : VpnService() {
 
         return Notification.Builder(this, NOTIFICATION_CHANNEL_ID)
             .setContentTitle("AI CAGE Active")
-            .setContentText("VPN tunnel active — waiting for AI traffic")
+            .setContentText("VPN tunnel active -- waiting for AI traffic")
             .setSmallIcon(android.R.drawable.ic_lock_lock)
             .setContentIntent(pendingIntent)
             .setOngoing(true)
@@ -204,9 +204,9 @@ class AiCageVpnService : VpnService() {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
         val (title, text) = if (cleaning) {
-            "AI CAGE — Protecting" to "Prompts are being cleaned before sending"
+            "AI CAGE -- Protecting" to "Prompts are being cleaned before sending"
         } else {
-            "AI CAGE — Engine inactive" to "Requests blocked until cleaning resumes"
+            "AI CAGE -- Engine inactive" to "Requests blocked until cleaning resumes"
         }
         val notification = Notification.Builder(this, NOTIFICATION_CHANNEL_ID)
             .setContentTitle(title)

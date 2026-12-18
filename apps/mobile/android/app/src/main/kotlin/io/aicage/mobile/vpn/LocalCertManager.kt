@@ -1,5 +1,5 @@
 // Copyright (c) 2026 Frikha, Tunisia. All rights reserved.
-// AI CAGE Mobile — Local Certificate Manager
+// AI CAGE Mobile -- Local Certificate Manager
 // Licensed under Business Source License 1.1
 
 package io.aicage.mobile.vpn
@@ -22,14 +22,14 @@ import java.util.*
 import javax.net.ssl.*
 
 /**
- * LocalCertManager — generates and manages the on-device self-signed CA.
+ * LocalCertManager -- generates and manages the on-device self-signed CA.
  *
  * SECURITY CONTRACT:
  *   - The CA private key lives only in memory for the lifetime of the VPN
  *     service process. It is NEVER written to disk and NEVER exported.
  *   - The CA certificate is used ONLY to sign per-host certificates for
  *     known AI endpoints. The user must manually install the CA cert via
- *     Android Settings → Security → Install certificate (second consent gate).
+ *     Android Settings -> Security -> Install certificate (second consent gate).
  *   - Certificates are generated with BouncyCastle (bcpkix-jdk18on:1.78.1),
  *     declared in android/app/build.gradle.
  *   - CA validity: 10 years. Per-host validity: 1 year.
@@ -50,13 +50,13 @@ class LocalCertManager {
         private const val VALIDITY_DAYS_HOST = 365   // 1 year
     }
 
-    // Per-host SSLContexts — cached to avoid regenerating on every request
+    // Per-host SSLContexts -- cached to avoid regenerating on every request
     private val hostContextCache = mutableMapOf<String, SSLContext>()
 
     // Lazily-generated CA keypair + certificate (in-memory, never written to disk)
     private val caPair: Pair<KeyPair, X509Certificate> by lazy { generateCa() }
 
-    // ── Public API ────────────────────────────────────────────────────────────
+    // -- Public API ------------------------------------------------------------
 
     /**
      * Returns an [SSLContext] in server mode for [host], backed by a certificate
@@ -95,7 +95,7 @@ class LocalCertManager {
      */
     fun getCaCertDer(): ByteArray = caPair.second.encoded
 
-    // ── Certificate generation ────────────────────────────────────────────────
+    // -- Certificate generation ------------------------------------------------
 
     private fun generateCa(): Pair<KeyPair, X509Certificate> {
         Log.i(TAG, "Generating on-device CA keypair (RSA-$KEY_SIZE, software key)")
@@ -106,7 +106,7 @@ class LocalCertManager {
             validDays = VALIDITY_DAYS_CA,
             isCA      = true,
         )
-        Log.i(TAG, "Local CA ready — serial ${cert.serialNumber}")
+        Log.i(TAG, "Local CA ready -- serial ${cert.serialNumber}")
         return Pair(keyPair, cert)
     }
 
@@ -127,7 +127,7 @@ class LocalCertManager {
         return Pair(hostKeyPair, cert)
     }
 
-    // ── BouncyCastle implementations ──────────────────────────────────────────
+    // -- BouncyCastle implementations ------------------------------------------
 
     /**
      * Builds a self-signed X.509 v3 certificate using BouncyCastle.
@@ -162,14 +162,14 @@ class LocalCertManager {
             /* publicKey  */ keyPair.public,
         )
 
-        // BasicConstraints — mark as CA so the cert can sign end-entity certs
+        // BasicConstraints -- mark as CA so the cert can sign end-entity certs
         builder.addExtension(
             Extension.basicConstraints,
             /* critical */ true,
             BasicConstraints(/* isCA */ isCA),
         )
 
-        // KeyUsage — keyCertSign allows signing end-entity certs; cRLSign for completeness
+        // KeyUsage -- keyCertSign allows signing end-entity certs; cRLSign for completeness
         if (isCA) {
             builder.addExtension(
                 Extension.keyUsage,
@@ -187,7 +187,7 @@ class LocalCertManager {
      *
      * Extensions added:
      *   - BasicConstraints: cA=false
-     *   - SubjectAlternativeName: dNSName=[san]  — required for modern TLS validation
+     *   - SubjectAlternativeName: dNSName=[san]  -- required for modern TLS validation
      *
      * @param subject   X.500 name for the end-entity (e.g. the AI hostname).
      * @param san       DNS name for the SubjectAlternativeName extension (the intercepted host).
@@ -224,7 +224,7 @@ class LocalCertManager {
             BasicConstraints(/* isCA */ false),
         )
 
-        // SubjectAlternativeName — required by modern browsers and TLS stacks;
+        // SubjectAlternativeName -- required by modern browsers and TLS stacks;
         // without this the SSL handshake will fail on Android 9+
         val sanExtension = GeneralNames(
             GeneralName(GeneralName.dNSName, san)
@@ -239,7 +239,7 @@ class LocalCertManager {
         return JcaX509CertificateConverter().getCertificate(builder.build(signer))
     }
 
-    // ── Helper: SSLContext from keypair + cert chain ──────────────────────────
+    // -- Helper: SSLContext from keypair + cert chain --------------------------
 
     private fun buildSslContext(
         keyPair: KeyPair,
@@ -258,7 +258,7 @@ class LocalCertManager {
         }
     }
 
-    // ── Helper: RSA keypair ───────────────────────────────────────────────────
+    // -- Helper: RSA keypair ---------------------------------------------------
 
     private fun newRsaKeyPair(): KeyPair {
         val gen = KeyPairGenerator.getInstance("RSA")
