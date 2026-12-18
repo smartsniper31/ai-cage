@@ -165,18 +165,17 @@ workflows:
           
           echo "[patch] Restoring gradle.properties (Jetifier disabled)..."
           git checkout HEAD -- apps/mobile/android/gradle.properties
-          
-          # ── Safety check: verify plugin config copied Kotlin sources ──────
-          echo "[safety] Verifying Kotlin VPN sources were copied by plugin..."
-          
-          VPN_SRC_DIR="$CM_BUILD_DIR/apps/mobile/android/app/src/main/kotlin/io/aicage/mobile/vpn"
-          
-          if [ ! -d "$VPN_SRC_DIR" ]; then
-            echo "[safety] ERROR: VPN source directory not found - plugin may have failed"
-            echo "[safety] Expected: $VPN_SRC_DIR"
-            exit 1
-          fi
-          
+
+          # ── Copy Kotlin VPN sources from src/android-sources/ ───────────────
+          # expo prebuild --clean wipes android/ entirely. The withVpnPermissions
+          # config plugin injects MainApplication changes but does NOT copy .kt files.
+          # We copy them directly from the tracked source directory.
+          echo "[vpn] Copying Kotlin VPN sources..."
+          VPN_SRC="$CM_BUILD_DIR/apps/mobile/src/android-sources/io/aicage/mobile/vpn"
+          VPN_DST="$CM_BUILD_DIR/apps/mobile/android/app/src/main/kotlin/io/aicage/mobile/vpn"
+          mkdir -p "$VPN_DST"
+          cp "$VPN_SRC/"*.kt "$VPN_DST/"
+
           REQUIRED_FILES=(
             "AiCageVpnService.kt"
             "AiEndpointMatcher.kt"
@@ -187,22 +186,23 @@ workflows:
             "LocalCertManager.kt"
             "LocalMitmProxy.kt"
           )
-          
+
           missing=0
           for file in "${REQUIRED_FILES[@]}"; do
-            if [ ! -f "$VPN_SRC_DIR/$file" ]; then
-              echo "[safety] ERROR: Missing $file"
+            if [ ! -f "$VPN_DST/$file" ]; then
+              echo "[vpn] ERROR: Missing $file"
               missing=$((missing + 1))
+            else
+              echo "[vpn] ✓ $file"
             fi
           done
-          
+
           if [ $missing -gt 0 ]; then
-            echo "[safety] ERROR: $missing required Kotlin files missing"
-            echo "[safety] Check that withVpnPermissions.js config plugin is active"
+            echo "[vpn] ERROR: $missing required Kotlin files missing after copy"
             exit 1
           fi
-          
-          echo "[safety] ✓ All 8 Kotlin VPN source files present (copied by plugin)"
+
+          echo "[vpn] ✓ All 8 Kotlin VPN source files restored"
 
           # ── Step 2: resolve package paths from apps/mobile ──────────────────
           # NODE_PATH is set — require.resolve works for all packages.
