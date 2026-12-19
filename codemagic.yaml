@@ -170,11 +170,15 @@ workflows:
           # expo prebuild --clean wipes android/ entirely. The withVpnPermissions
           # config plugin injects MainApplication changes but does NOT copy .kt files.
           # We copy them directly from the tracked source directory.
-          echo "[vpn] Copying Kotlin VPN sources..."
+          echo "[vpn] Copying Kotlin VPN sources (stripping CR characters)..."
           VPN_SRC="$CM_BUILD_DIR/apps/mobile/src/android-sources/io/aicage/mobile/vpn"
           VPN_DST="$CM_BUILD_DIR/apps/mobile/android/app/src/main/kotlin/io/aicage/mobile/vpn"
           mkdir -p "$VPN_DST"
-          cp "$VPN_SRC/"*.kt "$VPN_DST/"
+          for f in "$VPN_SRC/"*.kt; do
+            fname=$(basename "$f")
+            tr -d '\r' < "$f" > "$VPN_DST/$fname"
+            echo "[vpn] copied (CR-stripped): $fname"
+          done
 
           REQUIRED_FILES=(
             "AiCageVpnService.kt"
@@ -268,6 +272,8 @@ workflows:
           echo "=== DEBUG: AiEndpointMatcher.kt line count and last 10 lines ==="
           wc -l app/src/main/kotlin/io/aicage/mobile/vpn/AiEndpointMatcher.kt
           tail -10 app/src/main/kotlin/io/aicage/mobile/vpn/AiEndpointMatcher.kt
+          echo "=== DEBUG: CR character check ==="
+          cat -A app/src/main/kotlin/io/aicage/mobile/vpn/AiEndpointMatcher.kt | tail -5
           echo "=== DEBUG: md5sum ==="
           md5sum app/src/main/kotlin/io/aicage/mobile/vpn/AiEndpointMatcher.kt
           echo "=== DEBUG: src/android-sources md5sum ==="
