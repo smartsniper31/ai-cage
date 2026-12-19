@@ -264,6 +264,16 @@ workflows:
         script: |
           cd $CM_BUILD_DIR/apps/mobile/android
           echo "[gradle] NODE_PATH=$NODE_PATH"
+
+          echo "=== DEBUG: AiEndpointMatcher.kt line count and last 10 lines ==="
+          wc -l app/src/main/kotlin/io/aicage/mobile/vpn/AiEndpointMatcher.kt
+          tail -10 app/src/main/kotlin/io/aicage/mobile/vpn/AiEndpointMatcher.kt
+          echo "=== DEBUG: md5sum ==="
+          md5sum app/src/main/kotlin/io/aicage/mobile/vpn/AiEndpointMatcher.kt
+          echo "=== DEBUG: src/android-sources md5sum ==="
+          md5sum $CM_BUILD_DIR/apps/mobile/src/android-sources/io/aicage/mobile/vpn/AiEndpointMatcher.kt
+          echo "=== END DEBUG ==="
+
           ./gradlew assembleDebug --no-daemon
 
     artifacts:
