@@ -180,26 +180,6 @@ workflows:
             echo "[vpn] copied (CR-stripped): $fname"
           done
 
-          # AiEndpointMatcher.kt has a persistent extra closing brace bug.
-          # Fix it by stripping any trailing } after the class closing brace.
-          echo "[vpn] Fixing AiEndpointMatcher.kt trailing brace..."
-          python3 - <<'PYEOF'
-import re, os
-path = os.environ.get('CM_BUILD_DIR','') + '/apps/mobile/android/app/src/main/kotlin/io/aicage/mobile/vpn/AiEndpointMatcher.kt'
-with open(path, 'r') as f:
-    content = f.read()
-# Remove any extra closing braces after the last valid class closing brace
-# The file should end with exactly: \n}\n
-content = content.rstrip()
-# Remove duplicate trailing }
-while content.endswith('}\n}') or content.endswith('}\r\n}'):
-    content = content.rstrip('}').rstrip() + '}'
-content = content + '\n'
-with open(path, 'w') as f:
-    f.write(content)
-print('[vpn] AiEndpointMatcher.kt fixed, last 5 chars hex:', content[-5:].encode().hex())
-PYEOF
-
           REQUIRED_FILES=(
             "AiCageVpnService.kt"
             "AiEndpointMatcher.kt"
