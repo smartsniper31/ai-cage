@@ -83,7 +83,7 @@ class AiEndpointMatcher {
         "api.read.ai",
         "tldv.io",
         "api.tldv.io",
-        "api.fathom.video"
+        "api.fathom.video",
     )
 
     private val suffixPatterns: List<String> = listOf(
@@ -96,7 +96,7 @@ class AiEndpointMatcher {
         ".atlassian.net",
         ".atlassian.com",
         "bedrock.amazonaws.com",
-        "bedrock-runtime."
+        "bedrock-runtime.",
     )
 
     // Returns true if the hostname+path combination is a known AI endpoint.
