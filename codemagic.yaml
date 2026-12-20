@@ -177,8 +177,15 @@ workflows:
           for f in "$VPN_SRC/"*.kt; do
             fname=$(basename "$f")
             tr -d '\r' < "$f" > "$VPN_DST/$fname"
-            echo "[vpn] copied (CR-stripped): $fname"
           done
+
+          # AiEndpointMatcher.kt ends with two closing braces (}\n}\n) — remove the last one
+          MATCHER="$VPN_DST/AiEndpointMatcher.kt"
+          sed -i '' -e '$ { /^}$/d; }' "$MATCHER" 2>/dev/null || sed -i '$ { /^}$/d; }' "$MATCHER"
+          echo "[vpn] AiEndpointMatcher.kt last 3 lines:"
+          tail -3 "$MATCHER"
+          echo "[vpn] hexdump last 8 bytes:"
+          tail -c 8 "$MATCHER" | xxd
 
           REQUIRED_FILES=(
             "AiCageVpnService.kt"
