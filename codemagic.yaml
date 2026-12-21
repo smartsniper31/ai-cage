@@ -179,13 +179,7 @@ workflows:
             tr -d '\r' < "$f" > "$VPN_DST/$fname"
           done
 
-          # AiEndpointMatcher.kt ends with two closing braces (}\n}\n) — remove the last one
-          MATCHER="$VPN_DST/AiEndpointMatcher.kt"
-          sed -i '' -e '$ { /^}$/d; }' "$MATCHER" 2>/dev/null || sed -i '$ { /^}$/d; }' "$MATCHER"
-          echo "[vpn] AiEndpointMatcher.kt last 3 lines:"
-          tail -3 "$MATCHER"
-          echo "[vpn] hexdump last 8 bytes:"
-          tail -c 8 "$MATCHER" | xxd
+          echo "[vpn] Kotlin VPN sources copied successfully"
 
           REQUIRED_FILES=(
             "AiCageVpnService.kt"
