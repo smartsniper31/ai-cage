@@ -165,6 +165,7 @@ workflows:
           
           echo "[patch] Restoring gradle.properties (Jetifier disabled)..."
           git checkout HEAD -- apps/mobile/android/gradle.properties
+<<<<<<< HEAD
           
           # ── Safety check: verify plugin config copied Kotlin sources ──────
           echo "[safety] Verifying Kotlin VPN sources were copied by plugin..."
@@ -177,6 +178,24 @@ workflows:
             exit 1
           fi
           
+=======
+
+          # ── Copy Kotlin VPN sources from src/android-sources/ ───────────────
+          # expo prebuild --clean wipes android/ entirely. The withVpnPermissions
+          # config plugin injects MainApplication changes but does NOT copy .kt files.
+          # We copy them directly from the tracked source directory.
+          echo "[vpn] Copying Kotlin VPN sources (stripping CR characters)..."
+          VPN_SRC="$CM_BUILD_DIR/apps/mobile/src/android-sources/io/aicage/mobile/vpn"
+          VPN_DST="$CM_BUILD_DIR/apps/mobile/android/app/src/main/kotlin/io/aicage/mobile/vpn"
+          mkdir -p "$VPN_DST"
+          for f in "$VPN_SRC/"*.kt; do
+            fname=$(basename "$f")
+            tr -d '\r' < "$f" > "$VPN_DST/$fname"
+          done
+
+          echo "[vpn] Kotlin VPN sources copied successfully"
+
+>>>>>>> fix/codemagic-release-build
           REQUIRED_FILES=(
             "AiCageVpnService.kt"
             "AiEndpointMatcher.kt"
@@ -187,6 +206,7 @@ workflows:
             "LocalCertManager.kt"
             "LocalMitmProxy.kt"
           )
+<<<<<<< HEAD
           
           missing=0
           for file in "${REQUIRED_FILES[@]}"; do
@@ -203,6 +223,25 @@ workflows:
           fi
           
           echo "[safety] ✓ All 8 Kotlin VPN source files present (copied by plugin)"
+=======
+
+          missing=0
+          for file in "${REQUIRED_FILES[@]}"; do
+            if [ ! -f "$VPN_DST/$file" ]; then
+              echo "[vpn] ERROR: Missing $file"
+              missing=$((missing + 1))
+            else
+              echo "[vpn] ✓ $file"
+            fi
+          done
+
+          if [ $missing -gt 0 ]; then
+            echo "[vpn] ERROR: $missing required Kotlin files missing after copy"
+            exit 1
+          fi
+
+          echo "[vpn] ✓ All 8 Kotlin VPN source files restored"
+>>>>>>> fix/codemagic-release-build
 
           # ── Step 2: resolve package paths from apps/mobile ──────────────────
           # NODE_PATH is set — require.resolve works for all packages.
@@ -264,10 +303,11 @@ workflows:
         script: |
           cd $CM_BUILD_DIR/apps/mobile/android
           echo "[gradle] NODE_PATH=$NODE_PATH"
-          ./gradlew assembleDebug --no-daemon
+
+          ./gradlew assembleRelease --no-daemon --rerun-tasks
 
     artifacts:
-      - apps/mobile/android/app/build/outputs/apk/debug/app-debug.apk
+      - apps/mobile/android/app/build/outputs/apk/release/app-release.apk
 
     publishing:
       email:

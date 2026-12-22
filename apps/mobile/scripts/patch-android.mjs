@@ -202,6 +202,30 @@ if (!appBuild.includes('bcpkix-jdk18on')) {
   console.log('[patch] BouncyCastle dependencies already present (added by config plugin)');
 }
 
+// ── Patch 3: app/build.gradle — add packagingOptions to exclude duplicate META-INF files
+// BouncyCastle jars (bcpkix, bcutil, bcprov) all contain META-INF/versions/9/OSGI-INF/MANIFEST.MF
+// Android's mergeDebugJavaResource task fails when multiple jars have the same resource path.
+// We inject an excludes block into the existing packagingOptions { jniLibs { ... } } block.
+if (!appBuild.includes('META-INF/versions/9/OSGI-INF/MANIFEST.MF')) {
+  appBuild = appBuild.replace(
+    /packagingOptions\s*\{(\s*jniLibs\s*\{[^}]*\})\s*\}/,
+    'packagingOptions {\n' +
+    '$1\n' +
+    '        resources {\n' +
+    '            excludes += [\n' +
+    '                \'META-INF/versions/9/OSGI-INF/MANIFEST.MF\',\n' +
+    '                \'META-INF/*.SF\',\n' +
+    '                \'META-INF/*.DSA\',\n' +
+    '                \'META-INF/*.RSA\',\n' +
+    '            ]\n' +
+    '        }\n' +
+    '    }'
+  );
+  console.log('[patch] Added BouncyCastle META-INF excludes to packagingOptions');
+} else {
+  console.log('[patch] packagingOptions excludes already present');
+}
+
 writeFileSync(appBuildPath, appBuild);
 console.log('[patch] app/build.gradle written OK');
 console.log('[patch] Done.');

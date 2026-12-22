@@ -1,52 +1,58 @@
 {
   "expo": {
-    "name": "AI CAGE",
-    "slug": "ai-cage",
-    "version": "0.6.0",
+    "name": "AI CAGE Mobile (Codemagic Exclusive)",
+    "slug": "ai-cage-mobile-codemagic",
+    "version": "1.0.0",
     "orientation": "portrait",
     "icon": "./assets/icon.png",
-    "userInterfaceStyle": "dark",
+    "userInterfaceStyle": "light",
     "splash": {
       "image": "./assets/splash.png",
       "resizeMode": "contain",
-      "backgroundColor": "#0a0a0f"
+      "backgroundColor": "#ffffff"
     },
+    "assetBundlePatterns": [
+      "**/*"
+    ],
     "ios": {
-      "supportsTablet": false,
-      "bundleIdentifier": "io.aicage.mobile"
+      "supportsTablet": true,
+      "bundleIdentifier": "io.aicage.mobile.codemagic"
     },
     "android": {
       "adaptiveIcon": {
         "foregroundImage": "./assets/adaptive-icon.png",
-        "backgroundColor": "#0a0a0f"
+        "backgroundColor": "#ffffff"
       },
-      "package": "io.aicage.mobile",
-      "versionCode": 1,
+      "package": "io.aicage.mobile.codemagic",
       "permissions": [
-        "BIND_VPN_SERVICE",
-        "FOREGROUND_SERVICE",
-        "FOREGROUND_SERVICE_SPECIAL_USE",
-        "RECEIVE_BOOT_COMPLETED",
-        "INTERNET"
+        "android.permission.INTERNET",
+        "android.permission.ACCESS_NETWORK_STATE",
+        "android.permission.FOREGROUND_SERVICE",
+        "android.permission.POST_NOTIFICATIONS"
       ]
+    },
+    "web": {
+      "favicon": "./assets/favicon.png"
     },
     "plugins": [
       [
-        "expo-build-properties",
+        "./withVpnPermissions.js",
         {
-          "android": {
-            "minSdkVersion": 26,
-            "targetSdkVersion": 34,
-            "compileSdkVersion": 34,
-            "kotlinVersion": "1.9.24"
-          }
+          "minSdkVersion": 26
         }
-      ],
-      "./src/native/withVpnPermissions.js"
+      ]
     ],
     "extra": {
       "eas": {
-        "projectId": "99262934-7d02-4a56-81ee-9eda7228a397"
+        "projectId": null,
+        "disabled": true,
+        "blockMessage": "🚫 EAS builds disabled on Codemagic exclusive branch",
+        "reason": "This branch is exclusively configured for Codemagic builds. Use main/master branch for EAS builds."
+      },
+      "codemagic": {
+        "exclusive": true,
+        "branch": "fix/codemagic-release-build",
+        "workflow": "internal-release-apk"
       }
     }
   }
