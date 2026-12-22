@@ -270,20 +270,10 @@ workflows:
           cd $CM_BUILD_DIR/apps/mobile/android
           echo "[gradle] NODE_PATH=$NODE_PATH"
 
-          echo "=== DEBUG: Find ALL AiEndpointMatcher files ==="
-          find /Users/builder/clone/apps/mobile/android -name "AiEndpointMatcher*" 2>/dev/null
-          echo "=== DEBUG: kotlin dir contents ==="
-          ls -la app/src/main/kotlin/io/aicage/mobile/vpn/ 2>/dev/null || echo "kotlin dir missing"
-          echo "=== DEBUG: java dir contents ==="
-          ls -la app/src/main/java/io/aicage/mobile/vpn/ 2>/dev/null || echo "java dir missing"
-          echo "=== DEBUG: hexdump last 20 bytes of kotlin file ==="
-          tail -c 20 app/src/main/kotlin/io/aicage/mobile/vpn/AiEndpointMatcher.kt | xxd
-          echo "=== END DEBUG ==="
-
-          ./gradlew assembleDebug --no-daemon --rerun-tasks
+          ./gradlew assembleRelease --no-daemon --rerun-tasks
 
     artifacts:
-      - apps/mobile/android/app/build/outputs/apk/debug/app-debug.apk
+      - apps/mobile/android/app/build/outputs/apk/release/app-release.apk
 
     publishing:
       email:
