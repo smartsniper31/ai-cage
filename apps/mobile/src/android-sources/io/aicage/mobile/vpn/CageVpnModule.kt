@@ -239,57 +239,66 @@ class CageVpnModule(private val reactContext: ReactApplicationContext) :
     @ReactMethod
     fun installCaCert(promise: Promise) {
         try {
+            // Force CA initialization BEFORE anything else.
+            // getCaCertDer() triggers the lazy { generateCa() } if not yet done.
+            // This ensures the cert name is not null when Android reads it.
             val certDer = certManager.getCaCertDer()
             val fileName = "ai-cage-ca.crt"
 
-            // -- Step 1: write to PUBLIC Downloads so the file picker can find it --
-            val publicPath: String? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                // Android 10+ — use MediaStore API
+            // -- Step 1: write to PUBLIC Downloads, replacing any existing copy --
+            val fileUri: Uri? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                 val resolver = reactApplicationContext.contentResolver
+
+                // Delete ALL previous ai-cage-ca.crt entries to avoid (1),(2),(3)... accumulation
+                val selection = "${MediaStore.Downloads.DISPLAY_NAME} = ?"
+                val selectionArgs = arrayOf(fileName)
+                val collection = MediaStore.Downloads.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
+                resolver.delete(collection, selection, selectionArgs)
+
+                // Write fresh file
                 val values = ContentValues().apply {
                     put(MediaStore.Downloads.DISPLAY_NAME, fileName)
                     put(MediaStore.Downloads.MIME_TYPE, "application/x-x509-ca-cert")
                     put(MediaStore.Downloads.IS_PENDING, 1)
                 }
-                val collection = MediaStore.Downloads.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
                 val itemUri: Uri? = resolver.insert(collection, values)
                 if (itemUri != null) {
                     resolver.openOutputStream(itemUri)?.use { it.write(certDer) }
                     values.clear()
                     values.put(MediaStore.Downloads.IS_PENDING, 0)
                     resolver.update(itemUri, values, null, null)
-                    "Downloads/$fileName"
-                } else null
+                }
+                itemUri
             } else {
-                // Android 9 and below — write directly to public Downloads
                 @Suppress("DEPRECATION")
                 val dir = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)
                 dir.mkdirs()
                 val file = File(dir, fileName)
                 file.writeBytes(certDer)
-                file.absolutePath
+                android.net.Uri.fromFile(file)
             }
 
-            Log.i("AiCageVpn", "CA cert written to public Downloads: $publicPath")
+            Log.i("AiCageVpn", "CA cert written to Downloads, uri=$fileUri")
 
-            // -- Step 2: launch KeyChain installer with cert loaded in memory --
-            // On stock Android / Samsung this opens the installer directly.
-            // On OPPO/Realme/OnePlus the user will be shown the file picker —
-            // the file is now in Downloads so they can find it.
-            val intent = KeyChain.createInstallIntent().apply {
+            val activity = currentActivity ?: run {
+                promise.resolve("Downloads/$fileName")
+                return
+            }
+
+            // -- Step 2a: try KeyChain.createInstallIntent() with cert in memory --
+            // Works on stock Android, Samsung One UI, most Xiaomi.
+            // On OPPO/Realme/OnePlus this is ignored and Android redirects to
+            // Settings → the user must tap the file in Downloads manually.
+            val keyChainIntent = KeyChain.createInstallIntent().apply {
                 putExtra(KeyChain.EXTRA_CERTIFICATE, certDer)
                 putExtra(KeyChain.EXTRA_NAME, "AI CAGE Local CA")
             }
+            activity.startActivityForResult(keyChainIntent, CERT_INSTALL_REQUEST_CODE)
 
-            val activity = currentActivity
-            if (activity != null) {
-                activity.startActivityForResult(intent, CERT_INSTALL_REQUEST_CODE)
-                // Return the public file path so the JS layer can display it
-                // in case the user ends up in the file picker.
-                promise.resolve(if (publicPath != null) "ready:$publicPath" else true)
-            } else {
-                promise.resolve(publicPath ?: "Downloads/$fileName")
-            }
+            // Return the file path so the JS layer can display it in the banner
+            // in case the user ends up needing to select the file manually.
+            promise.resolve("ready:Downloads/$fileName")
+
         } catch (e: Exception) {
             Log.e("AiCageVpn", "installCaCert error: ${e.message}")
             promise.reject("CERT_INSTALL_ERROR", e.message ?: "Certificate install failed")
