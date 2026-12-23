@@ -44,6 +44,7 @@ class LocalMitmProxy(
     private val running: AtomicBoolean,
     private val protect: (Socket) -> Boolean,
     private val cageNativeModule: CageNativeModule?,
+    private val certManager: LocalCertManager = CageVpnModule.sharedCertManager,
 ) {
 
     companion object {
@@ -55,7 +56,8 @@ class LocalMitmProxy(
     }
 
     private val threadPool: ExecutorService = Executors.newFixedThreadPool(MAX_THREADS)
-    private val certManager = LocalCertManager()
+    // certManager is injected via constructor — same instance as CageVpnModule.sharedCertManager
+    // so the CA cert installed by the user matches the one used for HTTPS interception.
     private val endpointMatcher = AiEndpointMatcher()
     private val cageBridge = CageBridge().also {
         cageNativeModule?.let { nm -> it.setNativeModule(nm) }

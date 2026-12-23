@@ -44,17 +44,27 @@ class CageVpnModule(private val reactContext: ReactApplicationContext) :
         private const val CERT_INSTALL_REQUEST_CODE = 7778
         private const val PREF_CONSENT_GIVEN = "ai_cage_vpn_consent_v1"
 
-        // Thread-safe singleton -- set when the RN module is constructed.
-        // AiCageVpnService reads this to pass to LocalMitmProxy for PII caging.
+        // Thread-safe singletons -- set when the RN module is constructed.
+        // AiCageVpnService reads these to pass to LocalMitmProxy.
         @Volatile
         var sharedCageNativeModule: CageNativeModule? = null
+            private set
+
+        // The SAME LocalCertManager instance must be used by both CageVpnModule
+        // (to export the CA cert for installation) and LocalMitmProxy (to sign
+        // per-host certs during HTTPS interception).
+        // If two separate instances are created, they generate two different CA
+        // keypairs -- the browser trusts the installed CA but the proxy presents
+        // a cert signed by a DIFFERENT CA, causing SSL handshake failure.
+        @Volatile
+        var sharedCertManager: LocalCertManager = LocalCertManager()
             private set
     }
 
     private var vpnPermissionPromise: Promise? = null
     private var consentGiven: Boolean = false
     private var vpnPermissionTimer: java.util.Timer? = null
-    private val certManager = LocalCertManager()
+    private val certManager = sharedCertManager  // use the shared singleton
     private val cageNativeModule = CageNativeModule(reactContext).also {
         sharedCageNativeModule = it
     }

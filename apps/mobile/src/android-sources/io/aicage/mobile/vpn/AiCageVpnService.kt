@@ -119,6 +119,7 @@ class AiCageVpnService : VpnService() {
                 running          = running,
                 protect          = { socket -> protect(socket) },
                 cageNativeModule = CageVpnModule.sharedCageNativeModule,
+                certManager      = CageVpnModule.sharedCertManager,
             ).run()
         }, "ai-cage-proxy").also { it.isDaemon = true; it.start() }
 
