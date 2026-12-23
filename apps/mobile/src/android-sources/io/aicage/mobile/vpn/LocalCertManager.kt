@@ -6,13 +6,15 @@ package io.aicage.mobile.vpn
 
 import android.util.Log
 import org.bouncycastle.asn1.x500.X500Name
+import org.bouncycastle.asn1.x509.AuthorityKeyIdentifier
 import org.bouncycastle.asn1.x509.BasicConstraints
 import org.bouncycastle.asn1.x509.Extension
 import org.bouncycastle.asn1.x509.GeneralName
 import org.bouncycastle.asn1.x509.GeneralNames
 import org.bouncycastle.asn1.x509.KeyUsage
-import org.bouncycastle.cert.X509v3CertificateBuilder
+import org.bouncycastle.asn1.x509.SubjectKeyIdentifier
 import org.bouncycastle.cert.jcajce.JcaX509CertificateConverter
+import org.bouncycastle.cert.jcajce.JcaX509ExtensionUtils
 import org.bouncycastle.cert.jcajce.JcaX509v3CertificateBuilder
 import org.bouncycastle.operator.jcajce.JcaContentSignerBuilder
 import java.math.BigInteger
@@ -28,10 +30,15 @@ import javax.net.ssl.*
 //     service process. It is NEVER written to disk and NEVER exported.
 //   - The CA certificate is used ONLY to sign per-host certificates for
 //     known AI endpoints.
-//   - The user must manually install the CA cert via Android Settings.
+//   - The user must install the CA cert once via Android KeyChain installer.
 //   - Certificates are generated with BouncyCastle (bcpkix-jdk18on:1.78.1).
 //   - CA validity: 10 years. Per-host validity: 1 year.
 //   - Per-host SSLContexts are cached in memory.
+//
+// EXTENSIONS:
+//   The CA includes SubjectKeyIdentifier + AuthorityKeyIdentifier, which are
+//   required by Android KeyChain to accept the certificate during installation.
+//   Without these, Android silently rejects the cert with "not installed".
 //
 // DEPENDENCIES (android/app/build.gradle):
 //   implementation("org.bouncycastle:bcpkix-jdk18on:1.78.1")
@@ -47,6 +54,7 @@ class LocalCertManager {
     }
 
     private val hostContextCache = mutableMapOf<String, SSLContext>()
+    private val extUtils = JcaX509ExtensionUtils()
 
     private val caPair: Pair<KeyPair, X509Certificate> by lazy { generateCa() }
 
@@ -86,12 +94,7 @@ class LocalCertManager {
     private fun generateCa(): Pair<KeyPair, X509Certificate> {
         Log.i(TAG, "Generating on-device CA keypair (RSA-$KEY_SIZE, software key)")
         val keyPair = newRsaKeyPair()
-        val cert = buildSelfSignedCert(
-            subject   = "CN=AI CAGE Local CA, O=AI CAGE, C=TN",
-            keyPair   = keyPair,
-            validDays = VALIDITY_DAYS_CA,
-            isCA      = true,
-        )
+        val cert = buildCaCert(keyPair)
         Log.i(TAG, "Local CA ready -- serial ${cert.serialNumber}")
         return Pair(keyPair, cert)
     }
@@ -103,95 +106,91 @@ class LocalCertManager {
     ): Pair<KeyPair, X509Certificate> {
         val hostKeyPair = newRsaKeyPair()
         val cert = buildSignedCert(
-            subject   = "CN=$host, O=AI CAGE Local Proxy, C=TN",
+            subject   = "CN=$host, O=AI CAGE, C=TN",
             san       = host,
             publicKey = hostKeyPair.public,
             issuer    = caCert,
             signerKey = caKeyPair.private,
-            validDays = VALIDITY_DAYS_HOST,
         )
         return Pair(hostKeyPair, cert)
     }
 
-    // -- BouncyCastle implementations ------------------------------------------
-
-    // Builds a self-signed X.509 v3 certificate using BouncyCastle.
-    // Extensions: BasicConstraints(cA=true, pathLen=0), KeyUsage(keyCertSign+cRLSign)
-    private fun buildSelfSignedCert(
-        subject: String,
-        keyPair: KeyPair,
-        validDays: Int,
-        isCA: Boolean,
-    ): X509Certificate {
+    // -- BouncyCastle CA builder -----------------------------------------------
+    //
+    // Builds a self-signed CA certificate with all extensions required by
+    // Android KeyChain:
+    //   - BasicConstraints (cA=true, critical)
+    //   - KeyUsage (keyCertSign + cRLSign + digitalSignature, critical)
+    //   - SubjectKeyIdentifier (non-critical)
+    //   - AuthorityKeyIdentifier self-referencing (non-critical)
+    //
+    // The SubjectKeyIdentifier and AuthorityKeyIdentifier are the two extensions
+    // that Android 7+ requires to successfully install a CA via KeyChain.
+    private fun buildCaCert(keyPair: KeyPair): X509Certificate {
         val now      = Date()
-        val notAfter = Date(now.time + validDays.toLong() * 86_400_000L)
+        val notAfter = Date(now.time + VALIDITY_DAYS_CA.toLong() * 86_400_000L)
         val serial   = BigInteger.valueOf(SecureRandom().nextLong().and(Long.MAX_VALUE))
-
-        val x500Name = X500Name(subject)
+        val name     = X500Name("CN=AI CAGE Local CA, O=AI CAGE, C=TN")
 
         val builder = JcaX509v3CertificateBuilder(
-            x500Name,
-            serial,
-            now,
-            notAfter,
-            x500Name,
-            keyPair.public,
+            name, serial, now, notAfter, name, keyPair.public
         )
 
+        // BasicConstraints -- marks this cert as a CA
+        builder.addExtension(Extension.basicConstraints, true, BasicConstraints(true))
+
+        // KeyUsage -- CA needs keyCertSign; digitalSignature for compatibility
         builder.addExtension(
-            Extension.basicConstraints,
-            true,
-            BasicConstraints(isCA),
+            Extension.keyUsage, true,
+            KeyUsage(KeyUsage.keyCertSign or KeyUsage.cRLSign or KeyUsage.digitalSignature)
         )
 
-        if (isCA) {
-            builder.addExtension(
-                Extension.keyUsage,
-                true,
-                KeyUsage(KeyUsage.keyCertSign or KeyUsage.cRLSign),
-            )
-        }
+        // SubjectKeyIdentifier -- required by Android KeyChain installer
+        val ski: SubjectKeyIdentifier = extUtils.createSubjectKeyIdentifier(keyPair.public)
+        builder.addExtension(Extension.subjectKeyIdentifier, false, ski)
+
+        // AuthorityKeyIdentifier (self-referencing for a CA) -- required by Android KeyChain
+        val aki: AuthorityKeyIdentifier = extUtils.createAuthorityKeyIdentifier(keyPair.public)
+        builder.addExtension(Extension.authorityKeyIdentifier, false, aki)
 
         val signer = JcaContentSignerBuilder(SIGN_ALGORITHM).build(keyPair.private)
         return JcaX509CertificateConverter().getCertificate(builder.build(signer))
     }
 
-    // Builds an end-entity X.509 v3 certificate signed by the given issuer.
-    // Extensions: BasicConstraints(cA=false), SubjectAlternativeName(dNSName=san)
+    // -- BouncyCastle end-entity builder --------------------------------------
+    //
+    // Builds an end-entity certificate signed by the CA.
+    // Extensions: BasicConstraints(cA=false), SAN, SubjectKeyIdentifier, AKI.
     private fun buildSignedCert(
         subject: String,
         san: String,
         publicKey: PublicKey,
         issuer: X509Certificate,
         signerKey: PrivateKey,
-        validDays: Int,
     ): X509Certificate {
         val now      = Date()
-        val notAfter = Date(now.time + validDays.toLong() * 86_400_000L)
+        val notAfter = Date(now.time + VALIDITY_DAYS_HOST.toLong() * 86_400_000L)
         val serial   = BigInteger.valueOf(SecureRandom().nextLong().and(Long.MAX_VALUE))
 
         val builder = JcaX509v3CertificateBuilder(
-            issuer,
-            serial,
-            now,
-            notAfter,
-            X500Name(subject),
-            publicKey,
+            issuer, serial, now, notAfter, X500Name(subject), publicKey
+        )
+
+        builder.addExtension(Extension.basicConstraints, true, BasicConstraints(false))
+
+        builder.addExtension(
+            Extension.subjectAlternativeName, false,
+            GeneralNames(GeneralName(GeneralName.dNSName, san))
         )
 
         builder.addExtension(
-            Extension.basicConstraints,
-            true,
-            BasicConstraints(false),
+            Extension.subjectKeyIdentifier, false,
+            extUtils.createSubjectKeyIdentifier(publicKey)
         )
 
-        val sanExtension = GeneralNames(
-            GeneralName(GeneralName.dNSName, san),
-        )
         builder.addExtension(
-            Extension.subjectAlternativeName,
-            false,
-            sanExtension,
+            Extension.authorityKeyIdentifier, false,
+            extUtils.createAuthorityKeyIdentifier(issuer)
         )
 
         val signer = JcaContentSignerBuilder(SIGN_ALGORITHM).build(signerKey)
