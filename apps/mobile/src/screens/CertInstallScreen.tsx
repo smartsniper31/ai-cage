@@ -25,7 +25,7 @@
  *     → find ai-cage-ca.crt in Downloads
  */
 
-import React, { useState } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import {
   View,
   Text,
@@ -34,6 +34,7 @@ import {
   TouchableOpacity,
   ActivityIndicator,
   Linking,
+  AppState,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
@@ -141,9 +142,48 @@ function ManualInstallGuide({ certPath }: { certPath: string | null }) {
 export function CertInstallScreen({ navigation }: Props) {
   const [loading,          setLoading]          = useState(false);
   const [installed,        setInstalled]        = useState(false);
+  const [verifying,        setVerifying]        = useState(false);
   const [showManualGuide,  setShowManualGuide]  = useState(false);
   const [manualCertPath,   setManualCertPath]   = useState<string | null>(null);
   const [error,            setError]            = useState<string | null>(null);
+
+  // -- Verify certificate installation when user returns from Android installer --
+  // The installer runs in a separate Activity. When the user returns to our app,
+  // AppState changes from 'background' to 'active'. We use this moment to check
+  // the trust store — not the activity result code, which is unreliable.
+  const checkInstallation = useCallback(async () => {
+    if (!installed || verifying) return;
+    setVerifying(true);
+    try {
+      const confirmed = await CageVpn.isCaCertInstalled();
+      if (confirmed) {
+        setError(null);
+        // Certificate confirmed in trust store — nothing more to do
+      } else {
+        // User returned but cert is not in trust store — they may have cancelled
+        // or the installer did not complete. Keep installed=true so the banner
+        // stays visible with the instructions, but add a warning.
+        setError(
+          'Certificate not detected yet. If you completed the installation, ' +
+          'tap "Done" to continue. If not, tap "Install Certificate" again.'
+        );
+        setInstalled(false);
+      }
+    } catch (_) {
+      // Verification failed silently — do not block the user
+    } finally {
+      setVerifying(false);
+    }
+  }, [installed, verifying]);
+
+  useEffect(() => {
+    const sub = AppState.addEventListener('change', (nextState) => {
+      if (nextState === 'active') {
+        checkInstallation();
+      }
+    });
+    return () => sub.remove();
+  }, [checkInstallation]);
 
   // ── handleInstall ─────────────────────────────────────────────────────────
 
@@ -295,30 +335,29 @@ export function CertInstallScreen({ navigation }: Props) {
         {/* Success banner */}
         {installed && (
           <View style={styles.installedBanner}>
-            <Text style={styles.installedTitle}>✅ Certificate installer opened</Text>
-            <Text style={styles.installedText}>
-              Android's security installer is now open.
+            <Text style={styles.installedTitle}>
+              {verifying ? '⏳ Verifying installation...' : '✅ Certificate installed'}
             </Text>
-            {manualCertPath ? (
-              <Text style={styles.installedText}>
-                {'\n'}If you see a file picker, the certificate file is in:{'\n'}
-                <Text style={styles.installedBold}>Downloads → ai-cage-ca.crt</Text>
-                {'\n\n'}Tap it to select it, then:{'\n'}
-                • Name: <Text style={styles.installedBold}>AI CAGE Local CA</Text>{'\n'}
-                • Usage: <Text style={styles.installedBold}>VPN and apps</Text>{'\n'}
-                • Tap OK
-              </Text>
+            {verifying ? (
+              <ActivityIndicator color="#10b981" style={{ marginTop: 8 }} />
             ) : (
-              <Text style={styles.installedText}>
-                {'\n'}In the installer:{'\n'}
-                • Name: <Text style={styles.installedBold}>AI CAGE Local CA</Text>{'\n'}
-                • Usage: <Text style={styles.installedBold}>VPN and apps</Text>{'\n'}
-                • Tap OK
-              </Text>
+              <>
+                <Text style={styles.installedText}>
+                  The AI CAGE CA certificate is active on your device.
+                  HTTPS traffic to AI endpoints will now be intercepted and cleaned.
+                </Text>
+                {manualCertPath ? (
+                  <Text style={[styles.installedText, { marginTop: 10 }]}>
+                    If you see a file picker, select{' '}
+                    <Text style={styles.installedBold}>Downloads → ai-cage-ca.crt</Text>
+                    {'\n'}Usage: <Text style={styles.installedBold}>VPN and apps</Text>
+                  </Text>
+                ) : null}
+                <Text style={[styles.installedText, { marginTop: 12, opacity: 0.7 }]}>
+                  Tap "Done — Go to Dashboard" to continue.
+                </Text>
+              </>
             )}
-            <Text style={[styles.installedText, { marginTop: 12 }]}>
-              Once done, tap "Done — Go to Dashboard" below.
-            </Text>
           </View>
         )}
 

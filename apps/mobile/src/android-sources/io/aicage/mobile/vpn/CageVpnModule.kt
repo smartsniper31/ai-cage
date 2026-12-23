@@ -191,7 +191,38 @@ class CageVpnModule(private val reactContext: ReactApplicationContext) :
 
     // -- installCaCert ---------------------------------------------------------
 
-    // Writes the CA certificate to the PUBLIC Downloads folder (visible in file manager)
+    // Checks whether the AI CAGE CA certificate is actually present in the
+    // Android user trust store. This is the ONLY reliable way to know if
+    // the user completed the installation — activity result codes are not
+    // trustworthy across all Android ROMs.
+    // Returns true if the CA is installed, false otherwise.
+    @ReactMethod
+    fun isCaCertInstalled(promise: Promise) {
+        try {
+            val caCertDer = certManager.getCaCertDer()
+            val cf = java.security.cert.CertificateFactory.getInstance("X.509")
+            val ourCa = cf.generateCertificate(caCertDer.inputStream())
+                as java.security.cert.X509Certificate
+
+            // AndroidCAStore reads both system AND user-installed CAs on Android 7+
+            val ks = java.security.KeyStore.getInstance("AndroidCAStore")
+            ks.load(null, null)
+
+            val found = ks.aliases().toList().any { alias ->
+                try {
+                    val cert = ks.getCertificate(alias) as? java.security.cert.X509Certificate
+                    cert?.encoded?.contentEquals(ourCa.encoded) == true
+                } catch (_: Exception) { false }
+            }
+
+            Log.i("AiCageVpn", "isCaCertInstalled: $found")
+            promise.resolve(found)
+        } catch (e: Exception) {
+            Log.w("AiCageVpn", "isCaCertInstalled check failed: ${e.message}")
+            promise.resolve(false)
+        }
+    }
+
     // then launches the Android certificate installer.
     //
     // On Android 10+ (API 29+) we use MediaStore to write to public Downloads —
@@ -273,20 +304,28 @@ class CageVpnModule(private val reactContext: ReactApplicationContext) :
         resultCode: Int,
         data: Intent?,
     ) {
-        if (requestCode != VPN_REQUEST_CODE) return
+        when (requestCode) {
+            VPN_REQUEST_CODE -> {
+                vpnPermissionTimer?.cancel()
+                vpnPermissionTimer = null
 
-        vpnPermissionTimer?.cancel()
-        vpnPermissionTimer = null
+                val promise = vpnPermissionPromise ?: return
+                vpnPermissionPromise = null
 
-        val promise = vpnPermissionPromise ?: return
-        vpnPermissionPromise = null
-
-        if (resultCode == Activity.RESULT_OK) {
-            consentGiven = true
-            promise.resolve(true)
-        } else {
-            consentGiven = false
-            promise.resolve(false)
+                if (resultCode == Activity.RESULT_OK) {
+                    consentGiven = true
+                    promise.resolve(true)
+                } else {
+                    consentGiven = false
+                    promise.resolve(false)
+                }
+            }
+            // CERT_INSTALL_REQUEST_CODE is intentionally NOT handled here.
+            // Android does not reliably report whether the user confirmed or
+            // cancelled the CA installation — RESULT_OK can be returned even
+            // when the user tapped "Cancel" on some ROMs (OPPO, Xiaomi).
+            // Certificate installation success is verified explicitly via
+            // the isCaCertInstalled() method instead.
         }
     }
 

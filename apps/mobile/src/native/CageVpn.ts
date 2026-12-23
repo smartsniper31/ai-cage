@@ -61,6 +61,14 @@ export interface ICageVpnModule {
    *          Activity was available (JS must open Settings manually).
    */
   installCaCert(): Promise<boolean | string>;
+
+  /**
+   * Checks whether the AI CAGE CA certificate is actually installed in the
+   * Android user trust store. This is the only reliable verification method —
+   * activity result codes cannot be trusted across all Android ROMs.
+   * @returns true if the CA is present in the trust store, false otherwise.
+   */
+  isCaCertInstalled(): Promise<boolean>;
 }
 
 // ── Event types ──────────────────────────────────────────────────────────────
@@ -108,6 +116,7 @@ export const CageVpn: ICageVpnModule = _CageVpn ?? {
   getVpnStatus:  () => Promise.resolve(false),
   cageText:      (text: string) => Promise.resolve(text),
   installCaCert: () => Promise.resolve(false),
+  isCaCertInstalled: () => Promise.resolve(false),
 };
 
 /**
