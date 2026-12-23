@@ -1,7 +1,7 @@
 {
   "expo": {
-    "name": "AI CAGE Mobile (Codemagic Exclusive)",
-    "slug": "ai-cage-mobile-codemagic",
+    "name": "AI CAGE",
+    "slug": "ai-cage",
     "version": "1.0.0",
     "orientation": "portrait",
     "icon": "./assets/icon.png",
