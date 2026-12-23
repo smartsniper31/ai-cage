@@ -167,21 +167,38 @@ export function CertInstallScreen({ navigation }: Props) {
 
       if (typeof result === 'string') {
         // Kotlin returned the file path — Activity was unavailable or intent failed.
-        // Open Settings so the user can install manually.
         setManualCertPath(result);
         setShowManualGuide(true);
         await Linking.openSettings();
       } else {
         // result === true — KeyChain intent launched successfully.
+        // The user will see Android's native certificate installer dialog.
+        // They need to:
+        //   1. Set a screen lock PIN if not already set (Android requirement)
+        //   2. Name the certificate "AI CAGE Local CA"
+        //   3. Set usage to "VPN and apps"
+        //   4. Tap OK
         setInstalled(true);
       }
     } catch (e) {
-      // Any rejection (CERT_INSTALL_ERROR, permission denied, etc.)
-      // — fall back to the manual guide.
       const msg = e instanceof Error ? e.message : String(e);
-      setError(msg);
-      setShowManualGuide(true);
-      await Linking.openSettings();
+      // Detect screen lock not set — most common reason for silent failure
+      if (
+        msg.toLowerCase().includes('password') ||
+        msg.toLowerCase().includes('pin') ||
+        msg.toLowerCase().includes('lock') ||
+        msg.toLowerCase().includes('keyguard')
+      ) {
+        setError(
+          'Your phone requires a screen lock (PIN, pattern or password) ' +
+          'to install security certificates. ' +
+          'Go to Settings → Security → Screen lock to set one, then try again.'
+        );
+      } else {
+        setError(msg);
+        setShowManualGuide(true);
+        await Linking.openSettings();
+      }
     } finally {
       setLoading(false);
     }
@@ -278,9 +295,13 @@ export function CertInstallScreen({ navigation }: Props) {
         {/* Success banner */}
         {installed && (
           <View style={styles.installedBanner}>
+            <Text style={styles.installedTitle}>✅ Certificate installer opened</Text>
             <Text style={styles.installedText}>
-              ✅ Certificate installer opened. After approving in Settings,
-              tap Done.
+              Android's security installer is now open.{'\n\n'}
+              In the installer:{'\n'}
+              • Name: <Text style={styles.installedBold}>AI CAGE Local CA</Text>{'\n'}
+              • Usage: <Text style={styles.installedBold}>VPN and apps</Text>{'\n\n'}
+              Tap OK in the installer, then tap "Done — Go to Dashboard" below.
             </Text>
           </View>
         )}
@@ -419,7 +440,11 @@ const styles = StyleSheet.create({
     borderRadius: 12, padding: 16, marginBottom: 16,
     borderWidth: 1, borderColor: C.success,
   },
-  installedText:  { color: C.success, fontSize: 14, lineHeight: 20 },
+  installedTitle: {
+    color: C.success, fontSize: 15, fontWeight: '700', marginBottom: 10,
+  },
+  installedText:  { color: C.success, fontSize: 14, lineHeight: 22 },
+  installedBold:  { fontWeight: '700', color: '#fff' },
   // Buttons
   installButton: {
     backgroundColor: C.accent,
