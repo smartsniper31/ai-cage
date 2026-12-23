@@ -15,6 +15,10 @@ import android.security.KeyChain
 import android.util.Log
 import com.facebook.react.bridge.*
 import com.facebook.react.modules.core.DeviceEventManagerModule
+import android.content.ContentValues
+import android.net.Uri
+import android.os.Build
+import android.provider.MediaStore
 import java.io.File
 
 // CageVpnModule -- React Native NativeModule that exposes VPN control
@@ -177,20 +181,60 @@ class CageVpnModule(private val reactContext: ReactApplicationContext) :
 
     // -- installCaCert ---------------------------------------------------------
 
-    // Writes the local CA certificate to Downloads and opens the Android cert installer.
-    // Returns true if KeyChain intent launched successfully, or the file path if no Activity.
+    // Writes the CA certificate to the PUBLIC Downloads folder (visible in file manager)
+    // then launches the Android certificate installer.
+    //
+    // On Android 10+ (API 29+) we use MediaStore to write to public Downloads —
+    // this is the only way a file is visible in the system file picker.
+    // On Android 9 and below we write directly to Environment.DIRECTORY_DOWNLOADS.
+    //
+    // Flow:
+    //   1. Write ai-cage-ca.crt to public Downloads via MediaStore
+    //   2. Try KeyChain.createInstallIntent() with EXTRA_CERTIFICATE (loads cert in memory)
+    //      → works on stock Android, Samsung One UI, some Xiaomi
+    //   3. If that fails OR on OPPO/Realme/OnePlus (which ignore EXTRA_CERTIFICATE),
+    //      the user finds ai-cage-ca.crt in Downloads via the file picker
+    //      and taps it to install — the file is now visible.
     @ReactMethod
     fun installCaCert(promise: Promise) {
         try {
             val certDer = certManager.getCaCertDer()
+            val fileName = "ai-cage-ca.crt"
 
-            val downloadsDir = reactApplicationContext
-                .getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS)
-                ?: reactApplicationContext.cacheDir
+            // -- Step 1: write to PUBLIC Downloads so the file picker can find it --
+            val publicPath: String? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                // Android 10+ — use MediaStore API
+                val resolver = reactApplicationContext.contentResolver
+                val values = ContentValues().apply {
+                    put(MediaStore.Downloads.DISPLAY_NAME, fileName)
+                    put(MediaStore.Downloads.MIME_TYPE, "application/x-x509-ca-cert")
+                    put(MediaStore.Downloads.IS_PENDING, 1)
+                }
+                val collection = MediaStore.Downloads.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
+                val itemUri: Uri? = resolver.insert(collection, values)
+                if (itemUri != null) {
+                    resolver.openOutputStream(itemUri)?.use { it.write(certDer) }
+                    values.clear()
+                    values.put(MediaStore.Downloads.IS_PENDING, 0)
+                    resolver.update(itemUri, values, null, null)
+                    "Downloads/$fileName"
+                } else null
+            } else {
+                // Android 9 and below — write directly to public Downloads
+                @Suppress("DEPRECATION")
+                val dir = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)
+                dir.mkdirs()
+                val file = File(dir, fileName)
+                file.writeBytes(certDer)
+                file.absolutePath
+            }
 
-            val certFile = File(downloadsDir, "ai-cage-ca.crt")
-            certFile.writeBytes(certDer)
+            Log.i("AiCageVpn", "CA cert written to public Downloads: $publicPath")
 
+            // -- Step 2: launch KeyChain installer with cert loaded in memory --
+            // On stock Android / Samsung this opens the installer directly.
+            // On OPPO/Realme/OnePlus the user will be shown the file picker —
+            // the file is now in Downloads so they can find it.
             val intent = KeyChain.createInstallIntent().apply {
                 putExtra(KeyChain.EXTRA_CERTIFICATE, certDer)
                 putExtra(KeyChain.EXTRA_NAME, "AI CAGE Local CA")
@@ -199,11 +243,14 @@ class CageVpnModule(private val reactContext: ReactApplicationContext) :
             val activity = currentActivity
             if (activity != null) {
                 activity.startActivityForResult(intent, CERT_INSTALL_REQUEST_CODE)
-                promise.resolve(true)
+                // Return the public file path so the JS layer can display it
+                // in case the user ends up in the file picker.
+                promise.resolve(if (publicPath != null) "ready:$publicPath" else true)
             } else {
-                promise.resolve(certFile.absolutePath)
+                promise.resolve(publicPath ?: "Downloads/$fileName")
             }
         } catch (e: Exception) {
+            Log.e("AiCageVpn", "installCaCert error: ${e.message}")
             promise.reject("CERT_INSTALL_ERROR", e.message ?: "Certificate install failed")
         }
     }

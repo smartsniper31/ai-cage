@@ -62,6 +62,8 @@ function withVpnManifest(config) {
       'android.permission.FOREGROUND_SERVICE_SPECIAL_USE',
       'android.permission.RECEIVE_BOOT_COMPLETED',
       'android.permission.INTERNET',
+      // Required on Android 9 and below to write to public Downloads
+      'android.permission.WRITE_EXTERNAL_STORAGE',
     ];
 
     if (!manifest.manifest['uses-permission']) {

@@ -165,24 +165,24 @@ export function CertInstallScreen({ navigation }: Props) {
     try {
       const result = await CageVpn.installCaCert();
 
-      if (typeof result === 'string') {
-        // Kotlin returned the file path — Activity was unavailable or intent failed.
+      if (typeof result === 'string' && result.startsWith('ready:')) {
+        // Kotlin wrote to public Downloads AND launched the KeyChain intent.
+        // On OPPO/Realme/OnePlus the intent opens the file picker.
+        // The file is now in Downloads — user just needs to find it there.
+        const filePath = result.replace('ready:', '');
+        setInstalled(true);
+        setManualCertPath(filePath);
+      } else if (typeof result === 'string') {
+        // No Activity — file written, user needs to open Settings manually.
         setManualCertPath(result);
         setShowManualGuide(true);
         await Linking.openSettings();
       } else {
-        // result === true — KeyChain intent launched successfully.
-        // The user will see Android's native certificate installer dialog.
-        // They need to:
-        //   1. Set a screen lock PIN if not already set (Android requirement)
-        //   2. Name the certificate "AI CAGE Local CA"
-        //   3. Set usage to "VPN and apps"
-        //   4. Tap OK
+        // result === true — KeyChain intent launched on stock Android.
         setInstalled(true);
       }
     } catch (e) {
       const msg = e instanceof Error ? e.message : String(e);
-      // Detect screen lock not set — most common reason for silent failure
       if (
         msg.toLowerCase().includes('password') ||
         msg.toLowerCase().includes('pin') ||
@@ -297,11 +297,27 @@ export function CertInstallScreen({ navigation }: Props) {
           <View style={styles.installedBanner}>
             <Text style={styles.installedTitle}>✅ Certificate installer opened</Text>
             <Text style={styles.installedText}>
-              Android's security installer is now open.{'\n\n'}
-              In the installer:{'\n'}
-              • Name: <Text style={styles.installedBold}>AI CAGE Local CA</Text>{'\n'}
-              • Usage: <Text style={styles.installedBold}>VPN and apps</Text>{'\n\n'}
-              Tap OK in the installer, then tap "Done — Go to Dashboard" below.
+              Android's security installer is now open.
+            </Text>
+            {manualCertPath ? (
+              <Text style={styles.installedText}>
+                {'\n'}If you see a file picker, the certificate file is in:{'\n'}
+                <Text style={styles.installedBold}>Downloads → ai-cage-ca.crt</Text>
+                {'\n\n'}Tap it to select it, then:{'\n'}
+                • Name: <Text style={styles.installedBold}>AI CAGE Local CA</Text>{'\n'}
+                • Usage: <Text style={styles.installedBold}>VPN and apps</Text>{'\n'}
+                • Tap OK
+              </Text>
+            ) : (
+              <Text style={styles.installedText}>
+                {'\n'}In the installer:{'\n'}
+                • Name: <Text style={styles.installedBold}>AI CAGE Local CA</Text>{'\n'}
+                • Usage: <Text style={styles.installedBold}>VPN and apps</Text>{'\n'}
+                • Tap OK
+              </Text>
+            )}
+            <Text style={[styles.installedText, { marginTop: 12 }]}>
+              Once done, tap "Done — Go to Dashboard" below.
             </Text>
           </View>
         )}
