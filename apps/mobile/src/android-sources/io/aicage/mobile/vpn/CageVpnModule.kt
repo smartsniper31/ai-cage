@@ -50,12 +50,9 @@ class CageVpnModule(private val reactContext: ReactApplicationContext) :
         var sharedCageNativeModule: CageNativeModule? = null
             private set
 
-        // The SAME LocalCertManager instance must be used by both CageVpnModule
-        // (to export the CA cert for installation) and LocalMitmProxy (to sign
-        // per-host certs during HTTPS interception).
-        // If two separate instances are created, they generate two different CA
-        // keypairs -- the browser trusts the installed CA but the proxy presents
-        // a cert signed by a DIFFERENT CA, causing SSL handshake failure.
+        // Single LocalCertManager shared between CageVpnModule and LocalMitmProxy.
+        // Context is set when the RN module is first constructed so the CA
+        // can be persisted to and reloaded from app-private internal storage.
         @Volatile
         var sharedCertManager: LocalCertManager = LocalCertManager()
             private set
@@ -64,7 +61,13 @@ class CageVpnModule(private val reactContext: ReactApplicationContext) :
     private var vpnPermissionPromise: Promise? = null
     private var consentGiven: Boolean = false
     private var vpnPermissionTimer: java.util.Timer? = null
-    private val certManager = sharedCertManager  // use the shared singleton
+    private val certManager = sharedCertManager.also {
+        // Pass the application context so the CA can be persisted to private storage.
+        // We re-create sharedCertManager with context on first module construction.
+        if (sharedCertManager.context == null) {
+            sharedCertManager = LocalCertManager(reactContext.applicationContext)
+        }
+    }.let { sharedCertManager }
     private val cageNativeModule = CageNativeModule(reactContext).also {
         sharedCageNativeModule = it
     }

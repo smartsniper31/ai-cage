@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  AI CAGE Network Security Configuration
+
+  SECURITY DESIGN:
+  - base-config trusts system CAs AND user-installed CAs.
+  - User CAs are required for our local MITM proxy to work:
+    LocalCertManager generates a CA on-device, the user installs it once
+    via CageVpn.installCaCert(), and Android must trust it for HTTPS
+    interception to succeed.
+  - Without <certificates src="user"/>, Android 7+ (API 24+) ignores
+    user-installed CAs in release APKs — SSL handshake fails even if
+    the user installed the certificate correctly.
+  - cleartextTrafficPermitted="false" — no plain HTTP allowed in production.
+
+  This file is tracked in src/android-sources/ and also generated
+  dynamically by withVpnPermissions.js during expo prebuild.
+-->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="false">
+        <trust-anchors>
+            <certificates src="system" />
+            <certificates src="user" />
+        </trust-anchors>
+    </base-config>
+</network-security-config>
