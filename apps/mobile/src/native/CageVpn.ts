@@ -69,6 +69,37 @@ export interface ICageVpnModule {
    * @returns true if the CA is present in the trust store, false otherwise.
    */
   isCaCertInstalled(): Promise<boolean>;
+
+  /**
+   * Resets the CA: deletes the stored private key and certificate from
+   * app-private internal storage, then generates a fresh CA.
+   *
+   * Call this when the installed CA is stale (wrong Subject, old fingerprint)
+   * or when you want to force a full re-installation cycle.
+   *
+   * After reset, call installCaCert() to install the new CA on the device.
+   * The old CA that was previously installed will be rejected by the proxy.
+   *
+   * @returns The SHA-256 fingerprint of the newly generated CA,
+   *          format "AA:BB:CC:..." (colon-separated hex, uppercase).
+   */
+  resetCa(): Promise<string>;
+
+  /**
+   * Returns the SHA-256 fingerprint of the current CA certificate.
+   * Format: "AA:BB:CC:..." (colon-separated hex, uppercase).
+   * This matches the format shown in Android Settings → Trusted Credentials.
+   * Compare this value with the installed CA to verify they are the same.
+   */
+  getCaFingerprint(): Promise<string>;
+
+  /**
+   * Returns the RFC2253 Subject DN of the current CA certificate.
+   * Expected value for a valid CA: "C=TN,O=AI CAGE,CN=AI CAGE Local CA"
+   * If this returns anything else (e.g. "CN=ai-cage-ca"), the CA is stale
+   * and resetCa() should be called.
+   */
+  getCaSubject(): Promise<string>;
 }
 
 // ── Event types ──────────────────────────────────────────────────────────────
@@ -111,12 +142,15 @@ export const CageVpn: ICageVpnModule = _CageVpn ?? {
     Platform.OS === 'android'
       ? Promise.reject(new Error(NATIVE_MODULE_UNAVAILABLE))
       : Promise.resolve(false),
-  startVpn:      () => Promise.resolve(),
-  stopVpn:       () => Promise.resolve(),
-  getVpnStatus:  () => Promise.resolve(false),
-  cageText:      (text: string) => Promise.resolve(text),
-  installCaCert: () => Promise.resolve(false),
+  startVpn:          () => Promise.resolve(),
+  stopVpn:           () => Promise.resolve(),
+  getVpnStatus:      () => Promise.resolve(false),
+  cageText:          (text: string) => Promise.resolve(text),
+  installCaCert:     () => Promise.resolve(false),
   isCaCertInstalled: () => Promise.resolve(false),
+  resetCa:           () => Promise.resolve(''),
+  getCaFingerprint:  () => Promise.resolve(''),
+  getCaSubject:      () => Promise.resolve(''),
 };
 
 /**

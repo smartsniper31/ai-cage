@@ -4,10 +4,12 @@
 
 /**
  * @file useVpn.ts
- * React hook that manages VPN state, consent flow, and cert installation.
+ * React hook that manages VPN state, consent flow, cert installation,
+ * and CA reset.
  *
  * USAGE:
- *   const { vpnActive, consentState, requestConsent, startVpn, stopVpn } = useVpn();
+ *   const { vpnActive, consentState, requestConsent, startVpn, stopVpn,
+ *           installCaCert, resetCa, caFingerprint, caSubject } = useVpn();
  */
 
 import { useState, useEffect, useCallback } from 'react';
@@ -37,6 +39,18 @@ export interface UseVpnReturn {
   /** Last error message, if any. */
   error: string | null;
   /**
+   * SHA-256 fingerprint of the CA currently held in app-private storage.
+   * Format: "AA:BB:CC:..." (colon-separated hex, uppercase).
+   * Empty string if not yet loaded.
+   */
+  caFingerprint: string;
+  /**
+   * RFC2253 Subject DN of the current CA.
+   * Expected: "C=TN,O=AI CAGE,CN=AI CAGE Local CA"
+   * Any other value means the CA is stale — call resetCa().
+   */
+  caSubject: string;
+  /**
    * Step 1 of the consent flow — called when the user taps "Enable Protection".
    * Triggers the Android system VPN dialog.
    *
@@ -54,15 +68,43 @@ export interface UseVpnReturn {
   stopVpn: () => Promise<void>;
   /** Opens the Android cert installer for the local CA cert. */
   installCaCert: () => Promise<void>;
+  /**
+   * Resets the CA: deletes the stored files, regenerates a fresh CA,
+   * and updates caFingerprint / caSubject in state.
+   *
+   * After calling this the user MUST reinstall the new CA via installCaCert().
+   * Returns the SHA-256 fingerprint of the newly generated CA.
+   */
+  resetCa: () => Promise<string>;
 }
+
+// Expected RFC2253 Subject for a valid CA.
+// If caSubject !== this, the CA is stale.
+export const EXPECTED_CA_SUBJECT = 'C=TN,O=AI CAGE,CN=AI CAGE Local CA';
 
 export function useVpn(): UseVpnReturn {
   const [vpnActive, setVpnActive]       = useState(false);
   const [consentState, setConsentState] = useState<ConsentState>('unknown');
   const [loading, setLoading]           = useState(false);
   const [error, setError]               = useState<string | null>(null);
+  const [caFingerprint, setCaFingerprint] = useState('');
+  const [caSubject, setCaSubject]         = useState('');
 
-  // ── Sync initial state on mount ───────────────────────────────────────────
+  // ── Load CA info on mount ─────────────────────────────────────────────────
+
+  useEffect(() => {
+    if (Platform.OS !== 'android') return;
+    // Load fingerprint and subject so the UI can display them immediately,
+    // and so the stale-CA banner can be shown without waiting for a user action.
+    CageVpn.getCaFingerprint()
+      .then(fp  => setCaFingerprint(fp))
+      .catch(() => {/* module not ready yet — ignore */});
+    CageVpn.getCaSubject()
+      .then(sub => setCaSubject(sub))
+      .catch(() => {});
+  }, []);
+
+  // ── Sync initial VPN state on mount ───────────────────────────────────────
 
   useEffect(() => {
     if (Platform.OS !== 'android') return;
@@ -83,7 +125,6 @@ export function useVpn(): UseVpnReturn {
       ({ active }: { active: boolean }) => {
         setVpnActive(active);
         if (!active && consentState === 'granted') {
-          // Could have been revoked from system settings
           setConsentState('revoked');
         }
       },
@@ -104,16 +145,12 @@ export function useVpn(): UseVpnReturn {
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : String(err);
 
-      // NATIVE_MODULE_UNAVAILABLE — module not registered in this build.
-      // This is a build/install problem, never a user action.
-      // Must NEVER be shown as "Permission Refused".
       if (msg.includes('NATIVE_MODULE_UNAVAILABLE')) {
         setError('NATIVE_MODULE_UNAVAILABLE');
         setConsentState('declined');
         return 'native_module_unavailable';
       }
 
-      // VPN_DIALOG_TIMEOUT / NO_ACTIVITY — dialog was blocked by the OS.
       const isBlocked = msg.includes('VPN_DIALOG_TIMEOUT') || msg.includes('NO_ACTIVITY');
       setError(isBlocked ? 'DIALOG_BLOCKED' : msg);
       setConsentState('declined');
@@ -178,14 +215,38 @@ export function useVpn(): UseVpnReturn {
     }
   }, []);
 
+  // ── resetCa ───────────────────────────────────────────────────────────────
+
+  const resetCa = useCallback(async (): Promise<string> => {
+    setLoading(true);
+    setError(null);
+    try {
+      const newFingerprint = await CageVpn.resetCa();
+      // Refresh both fingerprint and subject from the native layer
+      const newSubject = await CageVpn.getCaSubject();
+      setCaFingerprint(newFingerprint);
+      setCaSubject(newSubject);
+      return newFingerprint;
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      setError(msg);
+      return '';
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
   return {
     vpnActive,
     consentState,
     loading,
     error,
+    caFingerprint,
+    caSubject,
     requestConsent,
     startVpn,
     stopVpn,
     installCaCert,
+    resetCa,
   };
 }

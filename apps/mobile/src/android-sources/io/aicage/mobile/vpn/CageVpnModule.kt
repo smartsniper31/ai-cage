@@ -25,12 +25,16 @@ import java.io.File
 // and PII caging to the TypeScript layer.
 //
 // EXPOSED METHODS (callable from TypeScript via NativeModules.CageVpn):
-//   prepareVpn()          -> Promise<boolean>
-//   startVpn()            -> Promise<void>
-//   stopVpn()             -> Promise<void>
-//   getVpnStatus()        -> Promise<boolean>
-//   cageText(text)        -> Promise<string>
-//   installCaCert()       -> Promise<boolean|string>
+//   prepareVpn()              -> Promise<boolean>
+//   startVpn()                -> Promise<void>
+//   stopVpn()                 -> Promise<void>
+//   getVpnStatus()            -> Promise<boolean>
+//   cageText(text)            -> Promise<string>
+//   installCaCert()           -> Promise<boolean|string>
+//   isCaCertInstalled()       -> Promise<boolean>
+//   resetCa()                 -> Promise<string>   -- new fingerprint after reset
+//   getCaFingerprint()        -> Promise<string>   -- SHA-256 of current CA
+//   getCaSubject()            -> Promise<string>   -- Subject DN of current CA
 //
 // EVENTS emitted to JavaScript (via DeviceEventEmitter):
 //   'VpnStatusChanged'    -- { active: boolean }
@@ -351,5 +355,63 @@ class CageVpnModule(private val reactContext: ReactApplicationContext) :
             .emit("VpnStatusChanged", Arguments.createMap().apply {
                 putBoolean("active", active)
             })
+    }
+
+    // -- resetCa --------------------------------------------------------------
+
+    // Deletes the stored CA files, forces a new CA to be generated, and returns
+    // the SHA-256 fingerprint of the new CA.
+    //
+    // After calling this, the user MUST reinstall the new CA cert via
+    // installCaCert(). The old CA installed on the device will be rejected by
+    // the proxy because it no longer matches the CA used for TLS interception.
+    //
+    // This method also clears the per-host SSLContext cache in LocalCertManager
+    // so all new connections use certificates signed by the new CA.
+    @ReactMethod
+    fun resetCa(promise: Promise) {
+        try {
+            Log.i(MODULE_NAME, "resetCa() invoked from JS layer")
+            val newFingerprint = certManager.resetCa()
+            Log.i(MODULE_NAME, "resetCa() complete — new fingerprint: $newFingerprint")
+            promise.resolve(newFingerprint)
+        } catch (e: Exception) {
+            Log.e(MODULE_NAME, "resetCa() failed: ${e.message}")
+            promise.reject("RESET_CA_ERROR", e.message ?: "CA reset failed")
+        }
+    }
+
+    // -- getCaFingerprint -----------------------------------------------------
+
+    // Returns the SHA-256 fingerprint of the current CA certificate as a
+    // colon-separated uppercase hex string, e.g. "4A:B1:C2:...".
+    // This is the format displayed by Android Settings → Trusted Credentials.
+    // Use this to verify the installed CA matches the one used by the proxy.
+    @ReactMethod
+    fun getCaFingerprint(promise: Promise) {
+        try {
+            val fp = certManager.getCaFingerprint()
+            Log.i(MODULE_NAME, "getCaFingerprint: $fp")
+            promise.resolve(fp)
+        } catch (e: Exception) {
+            promise.reject("FINGERPRINT_ERROR", e.message ?: "Could not compute fingerprint")
+        }
+    }
+
+    // -- getCaSubject ---------------------------------------------------------
+
+    // Returns the RFC2253 Subject DN of the current CA certificate.
+    // Expected value: "C=TN,O=AI CAGE,CN=AI CAGE Local CA"
+    // Any deviation means the loaded CA is a stale/manual one and resetCa()
+    // should be called.
+    @ReactMethod
+    fun getCaSubject(promise: Promise) {
+        try {
+            val subject = certManager.getCaSubject()
+            Log.i(MODULE_NAME, "getCaSubject: $subject")
+            promise.resolve(subject)
+        } catch (e: Exception) {
+            promise.reject("SUBJECT_ERROR", e.message ?: "Could not read CA subject")
+        }
     }
 }
